@@ -20,6 +20,8 @@ import { AuthModule } from './auth/auth.module';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 import Redis from 'ioredis';
+import { GraphQLModule } from '@nestjs/graphql';
+import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
 
 @Module({
   imports: [
@@ -42,6 +44,14 @@ import Redis from 'ioredis';
         ],
         storage: new ThrottlerStorageRedisService(redis),
       }),
+    }),
+    GraphQLModule.forRoot<ApolloDriverConfig>({
+      driver: ApolloDriver,
+      autoSchemaFile: true, // Генерирует схему в памяти (идеально для Docker и монорепо)
+      sortSchema: true,
+      playground: false,
+      graphiql: true, // Включает встроенную веб-песочницу прямо в браузере
+      context: ({ req, res }: { req: unknown; res: unknown }) => ({ req, res }),
     }),
   ],
   controllers: [AppController],

@@ -14,6 +14,7 @@ import { DeleteTaskHandler } from './application/commands/delete-task.handler';
 import { CaslAbilityFactory } from './casl/casl-ability.factory';
 import { DeleteTaskGuard } from './casl/delete-task.guard';
 import { TaskBreakdownService } from './ai/task-breakdown.service';
+import { TasksResolver } from './graphql/tasks.resolver';
 
 const CommandHandlers = [
   CreateTaskHandler,
@@ -38,6 +39,7 @@ const QueryHandlers = [GetTaskHandler, GetTasksHandler];
     },
     CaslAbilityFactory,
     DeleteTaskGuard,
+    TasksResolver,
   ],
 })
 export class TasksModule {}
