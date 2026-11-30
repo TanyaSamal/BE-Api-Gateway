@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { createContext, useContext, useState, ReactNode, useCallback } from 'react';
 import { apiRequest } from '@/lib/api';
 
 export interface RequestLog {
@@ -23,14 +23,24 @@ interface TraceContextType {
     body?: unknown,
     headers?: Record<string, string>,
   ) => Promise<T | null>;
+  sendGraphQL: <TData = unknown, TVariables = Record<string, unknown>>(
+    query: string,
+    variables?: TVariables,
+    headers?: Record<string, string>,
+  ) => Promise<TData>;
 }
 
 const TraceContext = createContext<TraceContextType | null>(null);
 
+export interface GraphQLResponse<T> {
+  data?: T;
+  errors?: Array<{ message: string; path?: string[] }>;
+}
+
 export function TraceProvider({ children }: { children: ReactNode }) {
   const [logs, setLogs] = useState<RequestLog[]>([]);
 
-  const sendRequest = async <T,>(
+  const sendRequest = useCallback(async <T,>(
     method: string,
     endpoint: string,
     body?: unknown,
@@ -74,10 +84,41 @@ export function TraceProvider({ children }: { children: ReactNode }) {
       ]);
       return null;
     }
-  };
+  }, []);
+
+  const sendGraphQL = useCallback(async <TData = unknown, TVariables = Record<string, unknown>>(
+    query: string,
+    variables?: TVariables,
+    headers?: Record<string, string>,
+  ): Promise<TData> => {
+    const response = await sendRequest<GraphQLResponse<TData>>(
+      'POST',
+      '/graphql',
+      { query, variables },
+      headers,
+    );
+
+    if (response?.errors?.length) {
+      throw new Error(response.errors.map((e) => e.message).join('; '));
+    }
+
+    if (!response?.data) {
+      throw new Error('GraphQL вернул пустой ответ');
+    }
+
+
+    return response.data;
+  }, [sendRequest]);
 
   return (
-    <TraceContext.Provider value={{ logs, clearLogs: () => setLogs([]), sendRequest }}>
+    <TraceContext.Provider 
+      value={{
+        logs,
+        clearLogs: () => setLogs([]),
+        sendRequest,
+        sendGraphQL,
+      }}
+    >
       {children}
     </TraceContext.Provider>
   );

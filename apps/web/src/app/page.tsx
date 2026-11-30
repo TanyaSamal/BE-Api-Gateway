@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useTrace } from '@/context/TraceContext';
 import type { ITaskResponse } from '@/types/api';
 import { API_URL } from '@/lib/api';
+import { GET_TASKS_QUERY, GetTasksQueryResponse } from '@/graphql/tasks.queries';
 
 interface TaskCompletedWsPayload {
   taskId: string;
@@ -20,7 +21,7 @@ type TaskItem = ITaskResponse & {
 };
 
 export default function TasksPage() {
-  const { sendRequest } = useTrace();
+  const { sendRequest, sendGraphQL } = useTrace();
   const [title, setTitle] = useState('');
   const [taskId, setTaskId] = useState('');
   const [tasksList, setTasksList] = useState<ITaskResponse[]>([]);
@@ -214,6 +215,55 @@ export default function TasksPage() {
     }
   };
 
+   // Загрузка списка всех задач через GraphQL (вместо REST)
+  const loadTasksViaGraphQL = useCallback(async () => {
+    try {
+      const data = await sendGraphQL<GetTasksQueryResponse>(
+        GET_TASKS_QUERY,
+        undefined,
+        {
+          'x-user-id': currentUserId,
+          'x-user-role': currentUserRole,
+        },
+      );
+
+      const tasks = data?.tasks ?? [];
+
+      if (tasks) {
+        const mappedTasks: TaskItem[] = tasks.map((t) => ({
+          id: String(t.id),
+          title: t.title,
+          description: t.description ?? undefined,
+          status: t.status as ITaskResponse['status'],
+          authorId: t.authorId,
+          createdAt: t.createdAt,
+        }));
+
+        setTasksList(mappedTasks);
+      }
+    } catch (err) {
+      console.warn('GraphQL loadTasks error:', err);
+      setTasksList([]);
+    }
+  }, [currentUserId, currentUserRole]);
+
+  // Начальная загрузка при монтировании без синхронного setState внутри useEffect
+  useEffect(() => {
+    let isMounted = true;
+
+    const initFetch = async () => {
+      await Promise.resolve(); // Откладываем вызов sendRequest из синхронной фазы эффекта
+      if (!isMounted) return;
+      await loadTasksViaGraphQL();
+    };
+
+    void initFetch();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [loadTasksViaGraphQL]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -231,6 +281,14 @@ export default function TasksPage() {
             {isWsConnected ? '● WS Connected' : '○ WS Disconnected'}
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={() => void loadTasksViaGraphQL()}
+          className="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded-lg font-medium transition"
+        >
+          ↻ Загрузить список (GraphQL)
+        </button>
 
         {/* Переключатель активного пользователя и роли для проверки CASL */}
         <div className="flex items-center gap-2 bg-slate-200 border border-slate-800 px-3 py-2 rounded-xl">
