@@ -1,0 +1,40 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: task-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: web:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+          env:
+            - name: PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: WEB_PORT
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: task-platform
+spec:
+  type: LoadBalancer
+  selector:
+    app: web
+  ports:
+    - port: 3000
+      targetPort: 3000

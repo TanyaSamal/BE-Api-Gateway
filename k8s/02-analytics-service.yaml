@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: analytics-service
+  namespace: task-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: analytics-service
+  template:
+    metadata:
+      labels:
+        app: analytics-service
+    spec:
+      containers:
+        - name: analytics-service
+          image: analytics-service:local
+          imagePullPolicy: IfNotPresent
+          command: ["node", "dist/apps/analytics-service/main.js"]
+          ports:
+            - containerPort: 3002
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "analytics-service"
+            - name: PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: ANALYTICS_PORT
+          envFrom:
+            - configMapRef:
+                name: app-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: analytics-service
+  namespace: task-platform
+spec:
+  selector:
+    app: analytics-service
+  ports:
+    - port: 3002
+      targetPort: 3002
