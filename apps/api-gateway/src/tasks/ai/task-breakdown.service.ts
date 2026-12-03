@@ -1,6 +1,6 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { createOpenAI } from '@ai-sdk/openai';
-import { generateText, Output } from 'ai';
+import { generateText } from 'ai';
 import { z } from 'zod';
 import { AppLogger } from '@ai/shared';
 
@@ -11,7 +11,7 @@ export const SubtaskBreakdownSchema = z.object({
       z.object({
         title: z.string().min(1),
         description: z.string().min(1),
-        estimatedMinutes: z.number().int().min(5).max(10080),
+        estimatedMinutes: z.number().int().min(5),
       }),
     )
     .min(2)
@@ -43,7 +43,7 @@ export class TaskBreakdownService {
       },
     });
 
-    const modelName = process.env.AI_PROVIDER_MODEL || 'openrouter/free';
+    const modelName = process.env.AI_PROVIDER_MODEL || 'gemini-2.5-flash';
 
     this.logger.log(
       `[AI Breakdown] Отправляем цель в OpenRouter (${modelName})...`,

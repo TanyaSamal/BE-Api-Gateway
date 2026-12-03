@@ -46,7 +46,10 @@ export class PerformanceInterceptor implements NestInterceptor {
         };
 
         // 1. Фиксируем время выполнения в гистограмме Prometheus
-        this.metricsService.httpRequestDurationHistogram.observe(labels, durationSec);
+        this.metricsService.httpRequestDurationHistogram.observe(
+          labels,
+          durationSec,
+        );
 
         // 2. Увеличиваем счетчик запросов, записывая итоговый статус-код
         this.metricsService.httpRequestsCounter.inc({

@@ -17,9 +17,11 @@ export class UsersService {
   async findById(id: string): Promise<User> {
     const user = this.users.get(id);
     if (!user) {
-      throw new NotFoundException(`User with ID "${id}" not found`);
+      return Promise.reject(
+        new NotFoundException(`User with ID "${id}" not found`),
+      );
     }
-    return user;
+    return Promise.resolve(user);
   }
 
   async setTwoFactorSecret(userId: string, secret: string): Promise<void> {

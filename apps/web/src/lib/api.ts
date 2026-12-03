@@ -1,4 +1,5 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+export const API_URL =
+  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 export const ANALYTICS_INTERNAL_URL = 'http://localhost:3002';
 
 export interface ApiResponse<T> {
@@ -24,7 +25,8 @@ export async function apiRequest<T>(
   });
 
   const durationMs = Math.round(performance.now() - start);
-  const serverCorrelationId = response.headers.get('x-correlation-id') || correlationId;
+  const serverCorrelationId =
+    response.headers.get('x-correlation-id') || correlationId;
 
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}: ${await response.text()}`);

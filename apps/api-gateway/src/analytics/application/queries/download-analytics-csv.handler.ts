@@ -10,7 +10,7 @@ export class DownloadAnalyticsCsvHandler implements IQueryHandler<
 > {
   constructor(private readonly contextService: CorrelationContextService) {}
 
-  async execute(query: DownloadAnalyticsCsvQuery): Promise<Readable> {
+  async execute(): Promise<Readable> {
     // Получаем текущий x-correlation-id, созданный в Gateway Middleware
     // Если по какой-то причине контекста нет (например, вызов вне HTTP-запроса), генерируем фолбэк
     const correlationId =
@@ -25,7 +25,7 @@ export class DownloadAnalyticsCsvHandler implements IQueryHandler<
       {
         method: 'GET',
         headers: {
-          'Accept': 'application/x-ndjson',
+          Accept: 'application/x-ndjson',
           'x-correlation-id': correlationId,
         },
       },

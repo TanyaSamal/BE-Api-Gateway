@@ -30,13 +30,13 @@ export class InMemoryEventStore implements ITaskEventStore {
   }
 
   async mapEventToRow(event: IEvent): Promise<TaskEventRow> {
-    return {
+    return Promise.resolve({
       id: uuidv4(),
       taskId: event.taskId,
       eventName: event.eventName || event.constructor.name,
       payload: JSON.stringify(event.payload || event),
       createdAt: event.createdAt || new Date(),
-    };
+    });
   }
 
   async saveEvent(event: IEvent): Promise<void> {
@@ -63,12 +63,14 @@ export class InMemoryEventStore implements ITaskEventStore {
 
     const rows = this.eventLog.filter((row) => row.taskId === taskId);
 
-    return rows.map((row) => ({
+    const events: IEvent[] = rows.map((row) => ({
       eventName: row.eventName,
       taskId: row.taskId,
-      payload: JSON.parse(row.payload),
+      payload: JSON.parse(row.payload) as Record<string, unknown>,
       createdAt: row.createdAt,
     }));
+
+    return Promise.resolve(events);
   }
 
   // ==========================================
@@ -109,12 +111,15 @@ export class InMemoryEventStore implements ITaskEventStore {
           id: row.taskId,
           title: payload.title || 'Без названия',
           description: payload.description || '',
-          status: 'PENDING',
+          status: 'OPEN',
+          authorId: payload.authorId || 'user-1',
           createdAt: row.createdAt,
         });
       } else if (row.eventName === 'TaskCompletedEvent') {
         const task = tasksMap.get(row.taskId);
         if (task) task.status = 'COMPLETED';
+      } else if (row.eventName === 'TaskDeletedEvent') {
+        tasksMap.delete(row.taskId);
       }
     }
     return Array.from(tasksMap.values());

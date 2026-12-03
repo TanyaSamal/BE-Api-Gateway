@@ -15,7 +15,7 @@ export class GetTasksHandler implements IQueryHandler<GetTasksQuery> {
     private readonly logger: AppLogger,
   ) {}
 
-  async execute(query: GetTasksQuery): Promise<Task[]> {
+  async execute(): Promise<Task[]> {
     const correlationId = this.contextService.getCorrelationId() || 'unknown';
 
     this.logger.log(

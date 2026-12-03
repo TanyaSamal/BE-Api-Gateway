@@ -76,7 +76,7 @@ export class AppService {
     period?: string,
   ): Promise<IAnalyticsDashboardResponse> {
     // Вся работа теперь идет через предохранитель
-    return this.breaker.fire(userId, period);
+    return await this.breaker.fire(userId, period);
   }
 
   sendEventToQueue(eventDto: TrackEventDto) {
