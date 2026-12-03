@@ -6,14 +6,18 @@
     "^.+\\.(t|j)s$": "ts-jest"
   },
   "transformIgnorePatterns": [
-    "node_modules/(?!(amqp-connection-manager|promise-breaker|uuid|@nestjs/schedule)/)"
+    "node_modules/(?!(amqp-connection-manager|promise-breaker|uuid|@nestjs/schedule|@ai-sdk|ai|@nestjs/swagger|zod|@workflow|@nestjs/graphql|@nestjs/apollo|@apollo/server|otplib|@scure/base|@noble/hashes)/)"
   ],
   "collectCoverageFrom": ["**/*.(t|j)s"],
   "coverageDirectory": "./coverage",
   "testEnvironment": "node",
   "roots": ["<rootDir>"],
   "moduleNameMapper": {
-    "^@ai/shared(|/.*)$": "<rootDir>/../../libs/shared/src/$1"
+    "^@ai/shared(|/.*)$": "<rootDir>/../../libs/shared/src/$1",
+    "@nestjs/swagger": "<rootDir>/test/swagger.mock.ts",
+    "@nestjs/graphql": "<rootDir>/test/graphql.mock.ts",
+    "@nestjs/apollo": "<rootDir>/test/apollo.mock.ts",
+    "otplib": "<rootDir>/test/otplib.mock.ts"
   },
   "setupFilesAfterEnv": [],
   "testTimeout": 30000
