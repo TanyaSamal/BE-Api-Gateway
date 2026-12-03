@@ -1,0 +1,136 @@
+name: CI/CD Pipeline
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  # ==========================================
+  # 1. CI: Линтеры, Unit и E2E тесты
+  # ==========================================
+  ci-checks:
+    name: Lint, Unit & E2E Tests
+    runs-on: ubuntu-latest
+
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      rabbitmq:
+        image: rabbitmq:3-management-alpine
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      RABBITMQ_URL: amqp://localhost:5672
+      REDIS_HOST: 127.0.0.1
+      REDIS_POR: 6379
+      REDIS_PORT: 6379
+      NODE_ENV: test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install backend dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Install frontend dependencies
+        run: npm --prefix apps/web ci
+
+      - name: Run Backend Linter
+        run: npx eslint "{src,apps,libs,test}/**/*.ts"
+
+      - name: Run Frontend Linter
+        run: npm --prefix apps/web run lint
+
+      - name: Run Unit Tests
+        run: npm run test
+
+      - name: Run E2E Tests
+        run: npx jest --config ./apps/api-gateway/test/jest-e2e.json --forceExit
+
+  # ==========================================
+  # 2. CD: Сборка образов и пуш в GHCR (push в main)
+  # ==========================================
+  build-and-push:
+    name: Build & Push Docker Images
+    needs: ci-checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    # Подключаем GitHub Environment (отсюда подтянутся Variables и Secrets)
+    environment: production
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set lowercase repository name for GHCR
+        id: repo
+        run: echo "name=${GITHUB_REPOSITORY,,}" >> $GITHUB_OUTPUT
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 1. Backend образ (api-gateway + analytics-service из Dockerfile.backend)
+      - name: Build and push Backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.backend
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ steps.repo.outputs.name }}/backend:latest
+            ${{ env.REGISTRY }}/${{ steps.repo.outputs.name }}/backend:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # 2. Frontend образ (Next.js standalone из apps/web/Dockerfile)
+      - name: Build and push Web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./apps/web/Dockerfile
+          push: true
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL || 'http://localhost:3001' }}
+          tags: |
+            ${{ env.REGISTRY }}/${{ steps.repo.outputs.name }}/web:latest
+            ${{ env.REGISTRY }}/${{ steps.repo.outputs.name }}/web:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

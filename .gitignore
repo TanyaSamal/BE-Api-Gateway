@@ -41,6 +41,8 @@ lerna-debug.log*
 .env.test.local
 .env.production.local
 .env.local
+k8s/secret.yaml
+k8s/configmap.yaml
 
 # temp directory
 .temp
