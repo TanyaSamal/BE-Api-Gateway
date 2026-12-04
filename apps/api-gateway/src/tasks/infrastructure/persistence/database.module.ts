@@ -1,6 +1,11 @@
-import { Module, Global, Inject } from '@nestjs/common';
+import { Module, Global } from '@nestjs/common';
 import { SharedModule } from '@ai/shared';
-import { InMemoryEventStore } from './in-memory-event-store';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { TransactionalStore } from './transactional-store';
+import { OutboxEventEntity } from '../entities/outbox-event.entity';
+import { TaskEventEntity } from '../entities/task-event.entity';
+import { TaskEntity } from '../entities/task.entity';
+import { PostgresEventStore } from './postgres-event.store';
 
 // Токены для внедрения зависимостей
 export const MASTER_DB_CONNECTION = 'MASTER_DB_CONNECTION';
@@ -8,31 +13,47 @@ export const SLAVE_DB_CONNECTION = 'SLAVE_DB_CONNECTION';
 
 @Global()
 @Module({
-  imports: [SharedModule],
+  imports: [
+    SharedModule,
+    TypeOrmModule.forRootAsync({
+      useFactory: () => ({
+        type: 'postgres',
+        host: process.env.POSTGRES_HOST || 'localhost',
+        port: Number(process.env.POSTGRES_PORT || 5432),
+        username: process.env.POSTGRES_USER || 'postgres',
+        password: process.env.POSTGRES_PASSWORD || 'postgres',
+        database: process.env.POSTGRES_DB || 'task_platform',
+        entities: [TaskEntity, TaskEventEntity, OutboxEventEntity],
+        migrations: [__dirname + '/migrations/*{.ts,.js}'],
+        migrationsRun: true, // Автоматически накатывает миграции при старте контейнера
+        synchronize: false,
+      }),
+    }),
+    TypeOrmModule.forFeature([TaskEntity, TaskEventEntity, OutboxEventEntity]),
+  ],
   providers: [
+    PostgresEventStore,
+    TransactionalStore,
     {
       provide: MASTER_DB_CONNECTION,
-      useFactory: () => {
-        // Симулируем подключение к Master (запись)
-        return new InMemoryEventStore('MASTER-NODE (Read-Write)');
-      },
+      useExisting: PostgresEventStore,
     },
     {
       provide: SLAVE_DB_CONNECTION,
-      useFactory: () => {
-        // Симулируем подключение к Slave реплике (только чтение)
-        return new InMemoryEventStore('SLAVE-NODE-01 (Read-Only)');
-      },
+      useExisting: PostgresEventStore,
+    },
+    {
+      provide: 'EVENT_STORE',
+      useExisting: TransactionalStore,
     },
   ],
-  exports: [MASTER_DB_CONNECTION, SLAVE_DB_CONNECTION],
+  exports: [
+    TypeOrmModule,
+    PostgresEventStore,
+    TransactionalStore,
+    MASTER_DB_CONNECTION,
+    SLAVE_DB_CONNECTION,
+    'EVENT_STORE',
+  ],
 })
-export class DatabaseModule {
-  // Связываем ноды между собой на этапе инициализации модуля
-  constructor(
-    @Inject(MASTER_DB_CONNECTION) master: InMemoryEventStore,
-    @Inject(SLAVE_DB_CONNECTION) slave: InMemoryEventStore,
-  ) {
-    master.registerSlaveReplica(slave); // Включаем репликацию данных!
-  }
-}
+export class DatabaseModule {}

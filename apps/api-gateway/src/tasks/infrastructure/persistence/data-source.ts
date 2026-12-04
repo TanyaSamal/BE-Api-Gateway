@@ -1,0 +1,23 @@
+/// <reference types="node" />
+import { DataSource } from 'typeorm';
+import { OutboxEventEntity } from '../entities/outbox-event.entity';
+import { TaskEntity } from '../entities/task.entity';
+import { TaskEventEntity } from '../entities/task-event.entity';
+
+try {
+  (process as NodeJS.Process & { loadEnvFile?: () => void }).loadEnvFile?.();
+} catch {}
+
+export const AppDataSource = new DataSource({
+  type: 'postgres',
+  host: process.env.POSTGRES_HOST || 'localhost',
+  port: Number(process.env.POSTGRES_PORT || 5432),
+  username: process.env.POSTGRES_USER || 'postgres',
+  password: process.env.POSTGRES_PASSWORD || 'postgres',
+  database: process.env.POSTGRES_DB || 'task_platform',
+  entities: [TaskEntity, TaskEventEntity, OutboxEventEntity],
+  migrations: [
+    'apps/api-gateway/src/tasks/infrastructure/persistence/migrations/*.ts',
+  ],
+  synchronize: false, // Строго false, работаем через миграции
+});

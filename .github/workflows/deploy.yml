@@ -38,11 +38,30 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: task_platform
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d task_platform"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     env:
       RABBITMQ_URL: amqp://localhost:5672
       REDIS_HOST: 127.0.0.1
       REDIS_POR: 6379
       REDIS_PORT: 6379
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: task_platform
       NODE_ENV: test
 
     steps:

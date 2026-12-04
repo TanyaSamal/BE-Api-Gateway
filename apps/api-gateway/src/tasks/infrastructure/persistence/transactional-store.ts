@@ -1,24 +1,28 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { ITaskEventStore } from '../../domain/repositories/task-event-store.interface';
-import { IEvent } from '../../domain/models/task-events';
-import { OutboxEvent } from '../../domain/models/outbox-event.model';
-import { v4 as uuidv4 } from 'uuid';
-import { MASTER_DB_CONNECTION } from './database.module';
-import { AppLogger } from '@ai/shared';
-import { InMemoryEventStore } from './in-memory-event-store';
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { trace } from '@opentelemetry/api';
+import { AppLogger } from '@ai/shared';
+import { IEvent } from '../../domain/models/task-events';
+import { ITaskEventStore } from '../../domain/repositories/task-event-store.interface';
+import { TaskEventEntity } from '../entities/task-event.entity';
+import { OutboxEventEntity } from '../entities/outbox-event.entity';
+import { TaskEntity } from '../entities/task.entity';
 
 @Injectable()
 export class TransactionalStore implements ITaskEventStore {
   constructor(
-    @Inject(MASTER_DB_CONNECTION) private readonly masterDb: InMemoryEventStore,
+    private readonly dataSource: DataSource,
+    @InjectRepository(TaskEventEntity)
+    private readonly eventRepo: Repository<TaskEventEntity>,
+    @InjectRepository(OutboxEventEntity)
+    private readonly outboxRepo: Repository<OutboxEventEntity>,
     private readonly logger: AppLogger,
   ) {}
 
-  // Метод, выполняющий атомарную "ACID-транзакцию" записи
   async saveEventAndOutbox(event: IEvent): Promise<void> {
     this.logger.log(
-      `[Transactional Outbox] Старт атомарной транзакции записи события ${event.constructor.name}`,
+      `[Transactional Outbox] Старт ACID-транзакции PostgreSQL для события ${event.eventName}`,
       'TransactionalStore',
     );
 
@@ -29,30 +33,72 @@ export class TransactionalStore implements ITaskEventStore {
         try {
           span.setAttribute('task.id', event.taskId);
 
-          await this.masterDb.saveEvent(event);
-
-          const outboxEvent = new OutboxEvent(
-            uuidv4(),
-            'track_action',
-            {
-              userId: 'system',
-              action: event.eventName,
+          // Настоящая ACID-транзакция в PostgreSQL
+          await this.dataSource.transaction(async (manager) => {
+            // 1. Append-only запись в таблицу task_events
+            const eventEntity = manager.create(TaskEventEntity, {
               taskId: event.taskId,
-              event: event.payload,
-            },
-            'PENDING',
-            new Date(),
-          );
+              eventName: event.eventName || event.constructor.name,
+              payload: (event.payload as Record<string, unknown>) || {},
+              createdAt: event.createdAt || new Date(),
+            });
+            await manager.save(eventEntity);
 
-          // 1. Записываем событие в Event Store (таблица логов изменений) через Master
-          await this.masterDb.insertOutboxEvent(outboxEvent);
+            // 2. Обновление проекции (Read Model) в таблице tasks
+            if (event.eventName === 'TaskCreatedEvent') {
+              const payload = event.payload as {
+                title?: string;
+                description?: string;
+                authorId?: string;
+              };
+              const taskEntity = manager.create(TaskEntity, {
+                id: event.taskId,
+                title: payload.title || 'Без названия',
+                description: payload.description || '',
+                status: 'PENDING',
+                authorId: payload.authorId || 'user-1',
+                isCompleted: false,
+                isDeleted: false,
+                createdAt: event.createdAt || new Date(),
+              });
+              await manager.save(taskEntity);
+            } else if (event.eventName === 'TaskCompletedEvent') {
+              await manager.update(
+                TaskEntity,
+                { id: event.taskId },
+                { status: 'COMPLETED', isCompleted: true },
+              );
+            } else if (event.eventName === 'TaskDeletedEvent') {
+              await manager.update(
+                TaskEntity,
+                { id: event.taskId },
+                { isDeleted: true },
+              );
+            }
+
+            // 3. Запись исходящего события в таблицу outbox_events
+            const outboxEntity = manager.create(OutboxEventEntity, {
+              eventName: 'track_action',
+              payload: {
+                userId: 'system',
+                action: event.eventName,
+                taskId: event.taskId,
+                event: event.payload,
+              },
+              status: 'PENDING',
+            });
+            await manager.save(outboxEntity);
+          });
 
           this.logger.log(
-            `[Transactional Outbox] Событие и Outbox-уведомление для задачи #${event.taskId} успешно зафиксированы на Master-узле!`,
+            `[Transactional Outbox] Событие, проекция и Outbox для задачи #${event.taskId} зафиксированы в БД!`,
             'TransactionalStore',
           );
         } catch (error) {
-          console.error('[❌ Transaction Rollback] Ошибка транзакции!', error);
+          this.logger.error(
+            `[❌ Transaction Rollback] Ошибка транзакции PostgreSQL: ${(error as Error).message}`,
+            'TransactionalStore',
+          );
           throw new Error('Transaction failed');
         } finally {
           span.end();
@@ -61,29 +107,36 @@ export class TransactionalStore implements ITaskEventStore {
     );
   }
 
-  // Алиас для вызова со стороны Command хэндлеров
   async saveEvent(event: IEvent): Promise<void> {
     return this.saveEventAndOutbox(event);
   }
 
-  // Для совместимости с интерфейсом
   async getEventsByTaskId(taskId: string): Promise<IEvent[]> {
-    return this.masterDb.getEventsByTaskId(taskId);
+    const rows = await this.eventRepo.find({
+      where: { taskId },
+      order: { createdAt: 'ASC' },
+    });
+
+    return rows.map((row) => ({
+      eventName: row.eventName,
+      taskId: row.taskId,
+      payload: row.payload,
+      createdAt: row.createdAt,
+    }));
   }
 
-  // ==========================================
-  // МЕТОДЫ ДЛЯ ФОНОВОГО ПРОЦЕССОРА (OUTBOX CRON)
-  // ==========================================
-
-  // Крон обращается к TransactionalStore, а тот идет на MASTER ноду
-  async getPendingOutboxEvents(): Promise<OutboxEvent[]> {
-    return this.masterDb.getPendingOutboxEvents();
+  async getPendingOutboxEvents(): Promise<OutboxEventEntity[]> {
+    return this.outboxRepo.find({
+      where: { status: 'PENDING' },
+      order: { createdAt: 'ASC' },
+      take: 50, // Защита от перегрузки памяти при большом бэклоге
+    });
   }
 
   async markAsProcessed(id: string): Promise<void> {
-    await this.masterDb.updateOutboxStatus(id, 'PROCESSED');
+    await this.outboxRepo.update({ id }, { status: 'PROCESSED' });
     this.logger.log(
-      `[📋 Outbox DB] Событие ${id} успешно помечено как PROCESSED на Master-ноде`,
+      `[📋 Outbox DB] Событие ${id} помечено как PROCESSED в PostgreSQL`,
       'TransactionalStore',
     );
   }

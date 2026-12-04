@@ -6,6 +6,7 @@ resources:
   - configmap.yaml
   - secret.yaml
   - 01-infra.yaml
+  - 01-postgres.yaml
   - 02-analytics-service.yaml
   - 03-api-gateway.yaml
   - 04-web.yaml
