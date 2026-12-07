@@ -6,12 +6,14 @@ import { TaskEventEntity } from '../entities/task-event.entity';
 
 try {
   (process as NodeJS.Process & { loadEnvFile?: () => void }).loadEnvFile?.();
-} catch {}
+} catch {
+  // Игнорируем отсутствие файла .env в production-контейнере
+}
 
 export const AppDataSource = new DataSource({
   type: 'postgres',
   host: process.env.POSTGRES_HOST || 'localhost',
-  port: Number(process.env.POSTGRES_PORT || 5432),
+  port: 5432, // хардкод, чтобы миграции всегда шли напрямую в PostgreSQL в обход пулера
   username: process.env.POSTGRES_USER || 'postgres',
   password: process.env.POSTGRES_PASSWORD || 'postgres',
   database: process.env.POSTGRES_DB || 'task_platform',

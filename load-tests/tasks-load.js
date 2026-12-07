@@ -95,3 +95,20 @@ export default function () {
 
   sleep(0.5);
 }
+
+export function teardown() {
+  const res = http.del(`${BASE_URL}/tasks/cleanup/test-data`, null, {
+    headers: {
+      'x-user-id': 'user-1',
+      'x-user-role': 'admin',
+      'x-correlation-id': `k6-teardown-${Date.now()}`,
+    },
+    tags: { expected: 'true', endpoint: 'cleanup_test_data' },
+  });
+
+  console.log('Cleanup status:', res.status, 'Body:', res.body);
+
+  check(res, {
+    'DELETE /tasks/cleanup/test-data status is 200': (r) => r.status === 200,
+  });
+}

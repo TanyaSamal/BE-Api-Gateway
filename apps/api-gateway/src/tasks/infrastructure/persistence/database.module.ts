@@ -19,14 +19,17 @@ export const SLAVE_DB_CONNECTION = 'SLAVE_DB_CONNECTION';
       useFactory: () => ({
         type: 'postgres',
         host: process.env.POSTGRES_HOST || 'localhost',
-        port: Number(process.env.POSTGRES_PORT || 5432),
+        port: Number(process.env.POSTGRES_PORT || 6432),
         username: process.env.POSTGRES_USER || 'postgres',
         password: process.env.POSTGRES_PASSWORD || 'postgres',
         database: process.env.POSTGRES_DB || 'task_platform',
         entities: [TaskEntity, TaskEventEntity, OutboxEventEntity],
         migrations: [__dirname + '/migrations/*{.ts,.js}'],
-        migrationsRun: true, // Автоматически накатывает миграции при старте контейнера
+        migrationsRun: true,
         synchronize: false,
+        extra: {
+          max: 30, // Клиентский пул Node.js (может быть больше DEFAULT_POOL_SIZE в PgBouncer)
+        },
       }),
     }),
     TypeOrmModule.forFeature([TaskEntity, TaskEventEntity, OutboxEventEntity]),

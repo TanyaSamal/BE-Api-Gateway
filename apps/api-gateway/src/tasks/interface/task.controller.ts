@@ -9,6 +9,7 @@ import {
   Delete,
   UseGuards,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { Task } from '../domain/models/task.model';
@@ -21,6 +22,7 @@ import { DeleteTaskCommand } from '../application/commands/delete-task.command';
 import { TaskBreakdownService } from '../ai/task-breakdown.service';
 import { TaskCreatedWsPayload, TasksGateway } from './tasks.gateway';
 import { ApiSecurity, ApiTags } from '@nestjs/swagger';
+import { DataSource } from 'typeorm';
 
 @ApiTags('Tasks (CQRS & Event Sourcing)')
 @ApiSecurity('x-user-id')
@@ -34,7 +36,45 @@ export class TaskController {
     private readonly queryBus: QueryBus,
     private readonly taskBreakdownService: TaskBreakdownService,
     private readonly tasksGateway: TasksGateway,
+    private readonly dataSource: DataSource,
   ) {}
+
+  // Удалить тестовые данные после нагрузочного тестирования из БД
+  @Delete('cleanup/test-data')
+  @SkipThrottle()
+  async cleanupTestData(@Headers('x-user-role') role?: string) {
+    if (role !== 'admin') {
+      throw new ForbiddenException('Admin role required for cleanup');
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const testTasks: Array<{ id: string }> = await manager.query(
+        `SELECT id FROM tasks WHERE title LIKE $1`,
+        ['Load Test Task VU-%'],
+      );
+
+      if (testTasks.length === 0) {
+        return { deletedTasks: 0 };
+      }
+
+      const ids = testTasks.map((t) => t.id);
+
+      await manager.query(
+        `DELETE FROM outbox_events WHERE payload->>'taskId' = ANY($1::text[])`,
+        [ids],
+      );
+      await manager.query(
+        `DELETE FROM task_events WHERE task_id = ANY($1::uuid[])`,
+        [ids],
+      );
+      await manager.query(
+        `DELETE FROM tasks WHERE id = ANY($1::uuid[])`,
+        [ids],
+      );
+
+      return { deletedTasks: ids.length };
+    });
+  }
 
   // 1. Создание задачи (добавляет TaskCreatedEvent)
   @Post()

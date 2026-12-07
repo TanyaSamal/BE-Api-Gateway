@@ -19,7 +19,7 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./apps/api-gateway/test/jest-e2e.json",
-    "typeorm": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js -d apps/api-gateway/src/tasks/infrastructure/persistence/data-source.ts",
+    "typeorm": "ts-node -T -r tsconfig-paths/register ./node_modules/typeorm/cli.js -d apps/api-gateway/src/tasks/infrastructure/persistence/data-source.ts",
     "migration:generate": "npm run typeorm -- migration:generate apps/api-gateway/src/tasks/infrastructure/persistence/migrations/InitSchema",
     "migration:run": "npm run typeorm -- migration:run",
     "migration:revert": "npm run typeorm -- migration:revert"
