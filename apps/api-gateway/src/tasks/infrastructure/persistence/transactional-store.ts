@@ -50,6 +50,7 @@ export class TransactionalStore implements ITaskEventStore {
                 title?: string;
                 description?: string;
                 authorId?: string;
+                metadata?: Record<string, unknown>;
               };
               const taskEntity = manager.create(TaskEntity, {
                 id: event.taskId,
@@ -57,6 +58,7 @@ export class TransactionalStore implements ITaskEventStore {
                 description: payload.description || '',
                 status: 'PENDING',
                 authorId: payload.authorId || 'user-1',
+                metadata: payload.metadata || {},
                 isCompleted: false,
                 isDeleted: false,
                 createdAt: event.createdAt || new Date(),

@@ -30,6 +30,9 @@ export class TaskEntity {
   })
   authorId!: string;
 
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  metadata!: Record<string, unknown>;
+
   @Column({ name: 'is_completed', type: 'boolean', default: false })
   isCompleted!: boolean;
 

@@ -10,6 +10,7 @@ import {
   UseGuards,
   BadRequestException,
   ForbiddenException,
+  Query,
 } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { Task } from '../domain/models/task.model';
@@ -23,6 +24,7 @@ import { TaskBreakdownService } from '../ai/task-breakdown.service';
 import { TaskCreatedWsPayload, TasksGateway } from './tasks.gateway';
 import { ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { DataSource } from 'typeorm';
+import { SearchTasksByMetadataQuery } from '../application/queries/search-task-by-metadata.query';
 
 @ApiTags('Tasks (CQRS & Event Sourcing)')
 @ApiSecurity('x-user-id')
@@ -67,13 +69,30 @@ export class TaskController {
         `DELETE FROM task_events WHERE task_id = ANY($1::uuid[])`,
         [ids],
       );
-      await manager.query(
-        `DELETE FROM tasks WHERE id = ANY($1::uuid[])`,
-        [ids],
-      );
+      await manager.query(`DELETE FROM tasks WHERE id = ANY($1::uuid[])`, [
+        ids,
+      ]);
 
       return { deletedTasks: ids.length };
     });
+  }
+
+  @Get('search/metadata')
+  @SkipThrottle()
+  searchByMetadata(@Query('filter') rawFilter?: string) {
+    let parsedFilter: Record<string, unknown> = {};
+
+    if (rawFilter) {
+      try {
+        parsedFilter = JSON.parse(rawFilter) as Record<string, unknown>;
+      } catch {
+        throw new BadRequestException(
+          'Invalid JSON in "filter" query parameter',
+        );
+      }
+    }
+
+    return this.queryBus.execute(new SearchTasksByMetadataQuery(parsedFilter));
   }
 
   // 1. Создание задачи (добавляет TaskCreatedEvent)
@@ -81,11 +100,12 @@ export class TaskController {
   async createTask(
     @Body('title') title: string,
     @Body('description') description: string,
+    @Body('metadata') metadata: Record<string, unknown> = {},
     @Headers('x-user-id') userId = 'user-1',
   ): Promise<{ id: string }> {
     // Отправляем команду в CommandBus. NestJS сам найдет нужный CreateTaskHandler
     const taskId = await this.commandBus.execute<CreateTaskCommand, string>(
-      new CreateTaskCommand(title, description, userId),
+      new CreateTaskCommand(title, description, userId, metadata),
     );
     return { id: taskId };
   }
@@ -143,8 +163,23 @@ export class TaskController {
     for (const item of subtasks) {
       const formattedDescription = `${item.description} (Оценка: ~${item.estimatedMinutes} мин.)`;
 
+      const metadata = {
+        source: {
+          type: 'ai',
+          goal,
+        },
+        estimation: {
+          hours: item.estimatedMinutes,
+        },
+      };
+
       const taskId = await this.commandBus.execute<CreateTaskCommand, string>(
-        new CreateTaskCommand(item.title, formattedDescription, userId),
+        new CreateTaskCommand(
+          item.title,
+          formattedDescription,
+          userId,
+          metadata,
+        ),
       );
 
       createdTasks.push({

@@ -45,4 +45,15 @@ export class PostgresEventStore implements ITaskEventStore {
       order: { createdAt: 'DESC' },
     });
   }
+
+  async findByMetadata(filter: Record<string, unknown>): Promise<TaskEntity[]> {
+    return this.taskRepo
+      .createQueryBuilder('task')
+      .where('task.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere('task.metadata @> :filter::jsonb', {
+        filter: JSON.stringify(filter),
+      })
+      .orderBy('task.createdAt', 'DESC')
+      .getMany();
+  }
 }

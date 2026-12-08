@@ -15,13 +15,18 @@ import { CaslAbilityFactory } from './casl/casl-ability.factory';
 import { DeleteTaskGuard } from './casl/delete-task.guard';
 import { TaskBreakdownService } from './ai/task-breakdown.service';
 import { TasksResolver } from './graphql/tasks.resolver';
+import { SearchTasksByMetadataHandler } from './application/queries/search-tasks-by-metadata.handler';
 
 const CommandHandlers = [
   CreateTaskHandler,
   CompleteTaskHandler,
   DeleteTaskHandler,
 ];
-const QueryHandlers = [GetTaskHandler, GetTasksHandler];
+const QueryHandlers = [
+  GetTaskHandler,
+  GetTasksHandler,
+  SearchTasksByMetadataHandler,
+];
 
 @Module({
   imports: [CqrsModule, SharedModule, DatabaseModule],

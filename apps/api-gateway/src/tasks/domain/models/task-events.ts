@@ -8,15 +8,21 @@ export interface IEvent {
 export class TaskCreatedEvent implements IEvent {
   readonly eventName = 'TaskCreatedEvent';
   readonly createdAt = new Date();
-  readonly payload: { title: string; description: string; authorId: string };
+  readonly payload: {
+    title: string;
+    description: string;
+    authorId: string;
+    metadata: Record<string, unknown>;
+  };
 
   constructor(
     public readonly taskId: string,
     title: string,
     description: string,
     authorId: string = 'user-1',
+    metadata: Record<string, unknown> = {},
   ) {
-    this.payload = { title, description, authorId };
+    this.payload = { title, description, authorId, metadata };
   }
 }
 
