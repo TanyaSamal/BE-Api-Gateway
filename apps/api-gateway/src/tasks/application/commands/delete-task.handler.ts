@@ -15,6 +15,6 @@ export class DeleteTaskHandler implements ICommandHandler<DeleteTaskCommand> {
     const { taskId, deletedBy } = command;
 
     const event = new TaskDeletedEvent(taskId, deletedBy);
-    await this.transactionalStore.saveEvent(event);
+    await this.transactionalStore.saveEvent(event, command.expectedVersion);
   }
 }

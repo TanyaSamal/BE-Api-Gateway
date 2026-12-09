@@ -4,6 +4,7 @@ import {
   Column,
   CreateDateColumn,
   UpdateDateColumn,
+  VersionColumn,
 } from 'typeorm';
 
 export type TaskEntityStatus = 'PENDING' | 'OPEN' | 'COMPLETED';
@@ -38,6 +39,9 @@ export class TaskEntity {
 
   @Column({ name: 'is_deleted', type: 'boolean', default: false })
   isDeleted!: boolean;
+
+  @VersionColumn({ default: 1 })
+  version!: number;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;

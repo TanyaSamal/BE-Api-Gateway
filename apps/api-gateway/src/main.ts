@@ -6,7 +6,7 @@ try {
 
 import { NestFactory } from '@nestjs/core';
 
-import { initTracing } from '@ai/shared';
+import { initTracing, OptimisticLockExceptionFilter } from '@ai/shared';
 initTracing('api-gateway');
 
 import { AppModule } from './app.module';
@@ -28,6 +28,8 @@ async function bootstrap() {
     origin: 'http://localhost:3000',
     exposedHeaders: ['x-correlation-id'], // Важно, чтобы фронтенд мог прочитать ID трассировки из ответа
   });
+
+  app.useGlobalFilters(new OptimisticLockExceptionFilter());
 
   const redisIoAdapter = new RedisIoAdapter(app);
   redisIoAdapter.connectToRedis();

@@ -11,3 +11,4 @@ export * from './logging/correlation-context.service';
 export * from './logging/app.logger';
 export * from './services/metrics.service';
 export * from './tracing/tracing';
+export * from './filters/optimistic-lock.filter';

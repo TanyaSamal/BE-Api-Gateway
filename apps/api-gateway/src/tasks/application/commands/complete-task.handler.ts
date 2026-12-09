@@ -24,6 +24,6 @@ export class CompleteTaskHandler implements ICommandHandler<CompleteTaskCommand>
 
     const event = new TaskCompletedEvent(command.taskId);
 
-    await this.transactionalStore.saveEvent(event);
+    await this.transactionalStore.saveEvent(event, command.expectedVersion);
   }
 }

@@ -116,9 +116,12 @@ export class TaskController {
     @Param('id') id: string,
     @Headers('x-2fa-token') twoFactorToken?: string,
     @Headers('x-user-id') userId = 'user-1', // Фолбэк на тестового пользователя
+    @Headers('if-match') ifMatch?: string,
+    @Body('version') bodyVersion?: number,
   ): Promise<{ success: boolean }> {
+    const expectedVersion = this.parseExpectedVersion(ifMatch, bodyVersion);
     await this.commandBus.execute<CompleteTaskCommand, void>(
-      new CompleteTaskCommand(id, userId, twoFactorToken),
+      new CompleteTaskCommand(id, userId, twoFactorToken, expectedVersion),
     );
     return { success: true };
   }
@@ -138,9 +141,12 @@ export class TaskController {
   async deleteTask(
     @Param('id') id: string,
     @Headers('x-user-id') userId = 'user-1',
+    @Headers('if-match') ifMatch?: string,
+    @Body('version') bodyVersion?: number,
   ): Promise<{ success: boolean; deletedTaskId: string }> {
+    const expectedVersion = this.parseExpectedVersion(ifMatch, bodyVersion);
     await this.commandBus.execute<DeleteTaskCommand, void>(
-      new DeleteTaskCommand(id, userId),
+      new DeleteTaskCommand(id, userId, expectedVersion),
     );
     return { success: true, deletedTaskId: id };
   }
@@ -201,5 +207,18 @@ export class TaskController {
       count: createdTasks.length,
       tasks: createdTasks,
     };
+  }
+
+  private parseExpectedVersion(
+    ifMatchHeader?: string,
+    bodyVersion?: number,
+  ): number | undefined {
+    if (ifMatchHeader !== undefined) {
+      const parsed = Number(ifMatchHeader.replace(/"/g, '').trim());
+      if (!Number.isNaN(parsed)) {
+        return parsed;
+      }
+    }
+    return bodyVersion !== undefined ? Number(bodyVersion) : undefined;
   }
 }

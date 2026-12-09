@@ -10,5 +10,6 @@ export class CompleteTaskCommand implements ITwoFactorCommand {
     public readonly taskId: string,
     public readonly userId: string,
     public readonly twoFactorToken?: string,
+    public readonly expectedVersion?: number,
   ) {}
 }

@@ -1,6 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import {
+  DataSource,
+  OptimisticLockVersionMismatchError,
+  Repository,
+} from 'typeorm';
 import { trace } from '@opentelemetry/api';
 import { AppLogger } from '@ai/shared';
 import { IEvent } from '../../domain/models/task-events';
@@ -20,7 +24,10 @@ export class TransactionalStore implements ITaskEventStore {
     private readonly logger: AppLogger,
   ) {}
 
-  async saveEventAndOutbox(event: IEvent): Promise<void> {
+  async saveEventAndOutbox(
+    event: IEvent,
+    expectedVersion?: number,
+  ): Promise<void> {
     this.logger.log(
       `[Transactional Outbox] Старт ACID-транзакции PostgreSQL для события ${event.eventName}`,
       'TransactionalStore',
@@ -32,6 +39,10 @@ export class TransactionalStore implements ITaskEventStore {
       async (span) => {
         try {
           span.setAttribute('task.id', event.taskId);
+
+          if (expectedVersion !== undefined) {
+            span.setAttribute('task.expected_version', expectedVersion);
+          }
 
           // Настоящая ACID-транзакция в PostgreSQL
           await this.dataSource.transaction(async (manager) => {
@@ -64,18 +75,41 @@ export class TransactionalStore implements ITaskEventStore {
                 createdAt: event.createdAt || new Date(),
               });
               await manager.save(taskEntity);
-            } else if (event.eventName === 'TaskCompletedEvent') {
-              await manager.update(
-                TaskEntity,
-                { id: event.taskId },
-                { status: 'COMPLETED', isCompleted: true },
-              );
-            } else if (event.eventName === 'TaskDeletedEvent') {
-              await manager.update(
-                TaskEntity,
-                { id: event.taskId },
-                { isDeleted: true },
-              );
+            } else if (
+              event.eventName === 'TaskCompletedEvent' ||
+              event.eventName === 'TaskDeletedEvent'
+            ) {
+              const taskEntity = await manager.findOneBy(TaskEntity, {
+                id: event.taskId,
+              });
+
+              if (!taskEntity) {
+                throw new NotFoundException(
+                  `Задача #${event.taskId} не найдена`,
+                );
+              }
+
+              // Если клиент передал ожидаемую версию и она не совпадает с текущей в БД — бросаем ошибку блокировки
+              if (
+                expectedVersion !== undefined &&
+                taskEntity.version !== expectedVersion
+              ) {
+                throw new OptimisticLockVersionMismatchError(
+                  'TaskEntity',
+                  expectedVersion,
+                  taskEntity.version,
+                );
+              }
+
+              if (event.eventName === 'TaskCompletedEvent') {
+                taskEntity.status = 'COMPLETED';
+                taskEntity.isCompleted = true;
+              } else {
+                taskEntity.isDeleted = true;
+              }
+
+              // save() автоматически обновит поля и инкрементирует @VersionColumn() в БД
+              await manager.save(TaskEntity, taskEntity);
             }
 
             // 3. Запись исходящего события в таблицу outbox_events
@@ -101,6 +135,15 @@ export class TransactionalStore implements ITaskEventStore {
             `[❌ Transaction Rollback] Ошибка транзакции PostgreSQL: ${(error as Error).message}`,
             'TransactionalStore',
           );
+
+          // Пробрасываем конфликт версий и 404 без затирания, чтобы ExceptionFilter вернул 409 / 404 на фронтенд
+          if (
+            error instanceof OptimisticLockVersionMismatchError ||
+            error instanceof NotFoundException
+          ) {
+            throw error;
+          }
+
           throw new Error('Transaction failed');
         } finally {
           span.end();
@@ -109,8 +152,8 @@ export class TransactionalStore implements ITaskEventStore {
     );
   }
 
-  async saveEvent(event: IEvent): Promise<void> {
-    return this.saveEventAndOutbox(event);
+  async saveEvent(event: IEvent, expectedVersion?: number): Promise<void> {
+    return this.saveEventAndOutbox(event, expectedVersion);
   }
 
   async getEventsByTaskId(taskId: string): Promise<IEvent[]> {
@@ -141,5 +184,42 @@ export class TransactionalStore implements ITaskEventStore {
       `[📋 Outbox DB] Событие ${id} помечено как PROCESSED в PostgreSQL`,
       'TransactionalStore',
     );
+  }
+
+  /**
+   * Конкурентная выборка PENDING событий с блокировкой FOR UPDATE SKIP LOCKED.
+   * Выборка, выполнение колбэка отправки и обновление статуса в PROCESSED идут в одной транзакции.
+   */
+  async processPendingOutboxBatch(
+    batchSize: number,
+    processor: (events: OutboxEventEntity[]) => Promise<string[]>,
+  ): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      const pendingEvents = await manager
+        .createQueryBuilder(OutboxEventEntity, 'outbox')
+        .setLock('pessimistic_write')
+        .setOnLocked('skip_locked')
+        .where('outbox.status = :status', { status: 'PENDING' })
+        .orderBy('outbox.createdAt', 'ASC')
+        .take(batchSize)
+        .getMany();
+
+      if (pendingEvents.length === 0) {
+        return;
+      }
+
+      // Выполняем отправку в RabbitMQ и WebSocket, пока строки заблокированы в БД
+      const processedIds = await processor(pendingEvents);
+
+      // Массово обновляем статус для успешно отправленных событий
+      if (processedIds.length > 0) {
+        await manager
+          .createQueryBuilder()
+          .update(OutboxEventEntity)
+          .set({ status: 'PROCESSED' })
+          .whereInIds(processedIds)
+          .execute();
+      }
+    });
   }
 }
