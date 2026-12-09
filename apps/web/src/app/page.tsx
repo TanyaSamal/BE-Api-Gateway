@@ -23,6 +23,11 @@ type TaskItem = ITaskResponse & {
 export default function TasksPage() {
   const { sendRequest, sendGraphQL } = useTrace();
   const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [metadataJson, setMetadataJson] = useState(
+    '{"source":{"type":"manual","priority":"high"}}',
+  );
+  const [metadataError, setMetadataError] = useState<string | null>(null);
   const [taskId, setTaskId] = useState('');
   const [tasksList, setTasksList] = useState<ITaskResponse[]>([]);
   const [selectedTask, setSelectedTask] = useState<ITaskResponse | null>(null);
@@ -97,8 +102,23 @@ export default function TasksPage() {
     e.preventDefault();
     if (!title.trim()) return;
     setCaslFeedback(null);
+    setMetadataError(null);
 
-    const res = await sendRequest<ITaskResponse | string>('POST', '/tasks', { title }, { 'x-user-id': currentUserId });
+    let parsedMetadata: Record<string, unknown> = {};
+    if (metadataJson.trim()) {
+      try {
+        parsedMetadata = JSON.parse(metadataJson) as Record<string, unknown>;
+      } catch {
+        setMetadataError('Некорректный формат JSON в поле metadata');
+        return;
+      }
+    }
+
+    const res = await sendRequest<ITaskResponse | string>('POST', '/tasks', {
+      title: title.trim(),
+      description: description.trim(),
+      metadata: parsedMetadata,
+    }, { 'x-user-id': currentUserId });
 
     if (res) {
       const resolvedId = extractTaskId(res);
@@ -111,6 +131,7 @@ export default function TasksPage() {
       };
 
       setTitle('');
+      setDescription('');
       setTasksList((prev) => [createdTask, ...prev]);
       setSelectedTask(createdTask);
       if (resolvedId) setTaskId(resolvedId);
@@ -323,17 +344,76 @@ export default function TasksPage() {
         </div>
       )}
 
-      <form onSubmit={handleCreate} className="flex gap-2">
-        <input
-          type="text"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder={`Новая задача от имени ${currentUserId}...`}
-          className="flex-1 border border-slate-700 rounded-lg px-3 py-2 text-sm"
-        />
-        <button type="submit" className="bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg text-sm">
-          POST /tasks
-        </button>
+      <form
+        onSubmit={handleCreate}
+        className="space-y-3 rounded-xl border border-slate-800 bg-slate-100/60 p-4"
+      >
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={`Новая задача от имени ${currentUserId}...`}
+            className="flex-1 border border-slate-700 rounded-lg px-3 py-2 text-sm bg-transparent disabled:opacity-50"
+          />
+          <input
+            type="text"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Описание (необязательно)..."
+            className="flex-1 border border-slate-700 rounded-lg px-3 py-2 text-sm bg-transparent disabled:opacity-50"
+          />
+        </div>
+
+        {/* Быстрые шаблоны для JSONB metadata */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-slate-400">Шаблон metadata (JSONB):</span>
+          <button
+            type="button"
+            onClick={() =>
+              setMetadataJson('{"source":{"type":"manual","priority":"high"}}')
+            }
+            className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-slate-300 hover:border-emerald-500"
+          >
+            🔥 High Priority
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setMetadataJson('{"source":{"type":"ai","priority":"medium"}}')
+            }
+            className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-slate-300 hover:border-emerald-500"
+          >
+            🤖 AI Tag
+          </button>
+          <button
+            type="button"
+            onClick={() => setMetadataJson('{}')}
+            className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-slate-300 hover:border-emerald-500"
+          >
+            Пустой {}
+          </button>
+        </div>
+
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            type="text"
+            value={metadataJson}
+            onChange={(e) => setMetadataJson(e.target.value)}
+            placeholder='{"source":{"type":"manual"}}'
+            className="flex-1 rounded-lg border border-slate-700 bg-slate-300 px-3 py-2 font-mono text-xs text-emerald-400 focus:border-emerald-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-500"
+          >
+            POST /tasks
+          </button>
+        </div>
+
+        {metadataError && (
+          <p className="text-xs text-red-400">{metadataError}</p>
+        )}
       </form>
 
       {/* Форма AI-декомпозиции большой цели (OpenRouter + Vercel AI SDK + Zod) */}

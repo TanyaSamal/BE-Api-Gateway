@@ -24,10 +24,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <span className="font-bold text-indigo-400">NestJS Microservices Tester</span>
               <div className="flex gap-6 text-sm">
                 <Link href="/" className="hover:text-emerald-400 transition">
-                  1. Задачи (CQRS/ES)
+                  1. Задачи
                 </Link>
                 <Link href="/analytics" className="hover:text-sky-400 transition">
-                  2. Аналитика (Redis)
+                  2. Аналитика
                 </Link>
                 <Link href="/performance" className="hover:text-amber-400 transition">
                   3. Потоки и Воркеры
@@ -36,7 +36,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   4. 2FA Auth
                 </Link>
                 <Link href="/tracing" className="hover:text-purple-400 transition">
-                  5. Трассировка (Logs)
+                  5. Трассировка
+                </Link>
+                <Link href="/search" className="hover:text-emerald-400 transition">
+                  6. Поиск
                 </Link>
               </div>
             </div>

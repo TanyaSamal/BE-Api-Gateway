@@ -9,6 +9,7 @@ export class Task {
   public status!: TaskStatus;
   public createdAt!: Date;
   public authorId!: string;
+  public metadata: Record<string, unknown> = {};
   public isCompleted = false;
   public isDeleted = false;
 
@@ -29,17 +30,26 @@ export class Task {
 
     for (const event of events) {
       switch (event.eventName) {
-        case 'TaskCreatedEvent':
+        case 'TaskCreatedEvent': {
+          const payload = event.payload as {
+            title: string;
+            description: string;
+            authorId?: string;
+            metadata?: Record<string, unknown>;
+          };
           task.id = event.taskId;
-          task.title = event.payload.title;
-          task.description = event.payload.description;
+          task.title = payload.title;
+          task.description = payload.description;
           task.status = 'PENDING';
           task.createdAt = event.createdAt;
-          task.authorId = event.payload.authorId || 'user-1';
+          task.authorId = payload.authorId || 'user-1';
+          task.metadata = payload.metadata || {};
           break;
+        }
 
         case 'TaskCompletedEvent':
           task.status = 'COMPLETED';
+          task.isCompleted = true;
           break;
 
         case 'TaskDeletedEvent':

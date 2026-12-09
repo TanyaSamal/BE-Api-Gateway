@@ -126,7 +126,7 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
       AI_PROVIDER_BASE_URL: ${AI_PROVIDER_BASE_URL}
       AI_PROVIDER_API_KEY: ${AI_PROVIDER_API_KEY}
-      AI_PROVIDER_MODEL: ${AI_PROVIDER_MODEL:-recursive/gemini-2.5-flash}
+      AI_PROVIDER_MODEL: ${AI_PROVIDER_MODEL:gemini-3.5-flash-lite}
       POSTGRES_HOST: pgbouncer
       POSTGRES_PORT: 6432
       POSTGRES_USER: ${POSTGRES_USER:-postgres}

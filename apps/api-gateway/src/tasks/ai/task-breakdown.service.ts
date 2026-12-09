@@ -43,7 +43,7 @@ export class TaskBreakdownService {
       },
     });
 
-    const modelName = process.env.AI_PROVIDER_MODEL || 'gemini-2.5-flash';
+    const modelName = process.env.AI_PROVIDER_MODEL || 'gemini-3.5-flash-lite';
 
     this.logger.log(
       `[AI Breakdown] Отправляем цель в OpenRouter (${modelName})...`,
