@@ -2,8 +2,8 @@ import {
   Entity,
   PrimaryGeneratedColumn,
   Column,
-  CreateDateColumn,
   Index,
+  PrimaryColumn,
 } from 'typeorm';
 
 @Entity('task_events')
@@ -21,6 +21,10 @@ export class TaskEventEntity {
   @Column({ type: 'jsonb' })
   payload!: Record<string, unknown>;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @PrimaryColumn({
+    name: 'created_at',
+    type: 'timestamp without time zone',
+    default: () => 'NOW()',
+  })
   createdAt!: Date;
 }
