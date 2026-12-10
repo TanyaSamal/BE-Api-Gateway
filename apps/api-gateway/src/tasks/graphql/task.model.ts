@@ -20,6 +20,8 @@ export class TaskModel {
   @Field({ nullable: true })
   status?: string;
 
+  @Field(() => Int) version?: number;
+
   @Field(() => Date, { nullable: true })
   createdAt?: Date;
 }

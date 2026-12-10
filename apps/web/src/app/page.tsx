@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useTrace } from '@/context/TraceContext';
 import type { ITaskResponse } from '@/types/api';
-import { API_URL } from '@/lib/api';
+import { API_URL, ApiHttpError } from '@/lib/api';
 import { GET_TASKS_QUERY, GetTasksQueryResponse } from '@/graphql/tasks.queries';
 
 interface TaskCompletedWsPayload {
@@ -153,6 +153,14 @@ export default function TasksPage() {
       );
     }
   };
+
+  const getTaskVersion = (id: string): number => {
+    if (selectedTask && String(selectedTask.id) === id && selectedTask.version !== undefined) {
+      return Number(selectedTask.version);
+    }
+    const found = tasksList.find((t) => String(t.id) === id);
+    return found?.version !== undefined ? Number(found.version) : 1;
+  };
   
   // Завершение задачи (отправляем команду — UI обновится по WebSocket от OutboxProcessor!)
   const handleComplete = async (taskId: string | number) => {
@@ -160,7 +168,11 @@ export default function TasksPage() {
     if (!cleanId) return;
     setCaslFeedback(null);
 
-    await sendRequest<ITaskResponse>('PATCH', `/tasks/${taskId}/complete`, undefined, { 'x-user-id': currentUserId });
+    await sendRequest<ITaskResponse>('PATCH', `/tasks/${taskId}/complete`, undefined, {
+      'x-user-id': currentUserId,
+      'x-user-role': currentUserRole,
+      'If-Match': String(getTaskVersion(cleanId)),
+    });
   };
 
   // Удаление задачи с проверкой прав через CASL Guard
@@ -169,11 +181,21 @@ export default function TasksPage() {
     if (!cleanId) return;
     setCaslFeedback(null);
 
+    const headers: Record<string, string> = {
+      'x-user-id': currentUserId,
+      'x-user-role': currentUserRole,
+      'If-Match': String(getTaskVersion(cleanId)),
+    };
+
+    let requestError: unknown = null;
+
     const res = await sendRequest<{
       success?: boolean;
       message?: string;
       statusCode?: number;
-    }>('DELETE', `/tasks/${cleanId}`, undefined, { 'x-user-id': currentUserId, 'x-user-role': currentUserRole });
+    }>('DELETE', `/tasks/${cleanId}`, undefined, headers, (err) => {
+      requestError = err;
+    });
 
     if (res && res.success) {
       setCaslFeedback({
@@ -182,12 +204,25 @@ export default function TasksPage() {
       });
       // Делаем Replay, чтобы получить обновленный агрегат с isDeleted: true
       await handleReplay(cleanId);
+    } else if (requestError instanceof ApiHttpError && requestError.status === 409) {
+      setCaslFeedback({
+        type: 'error',
+        message: `⚠️ Конфликт версий (409): ${requestError.message}`,
+      });
+      // Автоматически подтягиваем актуальную версию задачи из БД
+      await handleReplay(cleanId);
+    } else if (requestError instanceof ApiHttpError && requestError.status === 403) {
+      setCaslFeedback({
+        type: 'error',
+        message: `403 Forbidden: ${currentUserId} (${currentUserRole}) не может удалить эту задачу`,
+      });
     } else {
       setCaslFeedback({
         type: 'error',
         message:
-          res?.message ||
-          `403 Forbidden: ${currentUserId} (${currentUserRole}) не может удалить эту задачу`,
+          requestError instanceof Error
+            ? requestError.message
+            : res?.message || 'Ошибка при удалении задачи',
       });
     }
   };
@@ -257,6 +292,7 @@ export default function TasksPage() {
           description: t.description ?? undefined,
           status: t.status as ITaskResponse['status'],
           authorId: t.authorId,
+          version: t.version,
           createdAt: t.createdAt,
         }));
 
@@ -496,6 +532,13 @@ export default function TasksPage() {
                         author: {String(task.authorId)}
                       </span>
                     )}
+
+                    <span
+                      title="Оптимистичная блокировка (If-Match)"
+                      className="text-[10px] px-2 py-0.5 rounded font-mono bg-slate-800 text-amber-400 border border-slate-700"
+                    >
+                      v{Number(task.version ?? 1)}
+                    </span>
                   </div>
                   <div className="text-[11px] font-mono text-slate-500">{task.id}</div>
                 </div>

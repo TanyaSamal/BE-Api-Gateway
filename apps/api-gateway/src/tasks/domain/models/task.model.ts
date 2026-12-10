@@ -10,6 +10,7 @@ export class Task {
   public createdAt!: Date;
   public authorId!: string;
   public metadata: Record<string, unknown> = {};
+  public version = 1;
   public isCompleted = false;
   public isDeleted = false;
 
@@ -44,6 +45,7 @@ export class Task {
           task.createdAt = event.createdAt;
           task.authorId = payload.authorId || 'user-1';
           task.metadata = payload.metadata || {};
+          task.version = events.length;
           break;
         }
 

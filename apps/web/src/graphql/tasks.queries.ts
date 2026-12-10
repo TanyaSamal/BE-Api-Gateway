@@ -4,6 +4,7 @@ export interface GraphQLTask {
   description?: string | null;
   status: 'PENDING' | 'COMPLETED';
   authorId: string;
+  version: number;
   createdAt?: string;
 }
 
@@ -19,6 +20,7 @@ export const GET_TASKS_QUERY = `
       description
       status
       authorId
+      version
       createdAt
     }
   }

@@ -8,6 +8,17 @@ export interface ApiResponse<T> {
   durationMs: number;
 }
 
+export class ApiHttpError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+    public readonly code?: string,
+  ) {
+    super(message);
+    this.name = 'ApiHttpError';
+  }
+}
+
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
@@ -29,7 +40,30 @@ export async function apiRequest<T>(
     response.headers.get('x-correlation-id') || correlationId;
 
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+    const rawText = await response.text();
+    let parsedMessage = rawText;
+    let errorCode: string | undefined;
+
+    try {
+      const json = JSON.parse(rawText) as {
+        message?: string | string[];
+        code?: string;
+      };
+      if (json.message) {
+        parsedMessage = Array.isArray(json.message)
+          ? json.message.join(', ')
+          : json.message;
+      }
+      errorCode = json.code;
+    } catch {
+      // Если ответ не JSON, оставляем rawText
+    }
+
+    throw new ApiHttpError(
+      response.status,
+      parsedMessage,
+      errorCode,
+    );
   }
 
   const data = await response.json();

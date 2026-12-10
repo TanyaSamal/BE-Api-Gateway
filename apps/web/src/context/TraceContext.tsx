@@ -22,6 +22,7 @@ interface TraceContextType {
     endpoint: string,
     body?: unknown,
     headers?: Record<string, string>,
+    onError?: (error: unknown) => void,
   ) => Promise<T | null>;
   sendGraphQL: <TData = unknown, TVariables = Record<string, unknown>>(
     query: string,
@@ -45,6 +46,7 @@ export function TraceProvider({ children }: { children: ReactNode }) {
     endpoint: string,
     body?: unknown,
     headers?: Record<string, string>,
+    onError?: (error: unknown) => void,
   ): Promise<T | null> => {
     try {
       const res = await apiRequest<T>(endpoint, {
@@ -82,6 +84,7 @@ export function TraceProvider({ children }: { children: ReactNode }) {
         },
         ...prev,
       ]);
+      onError?.(error);
       return null;
     }
   }, []);
