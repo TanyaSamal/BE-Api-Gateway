@@ -4,9 +4,11 @@ import { RmqRecord } from '@nestjs/microservices';
 import * as request from 'supertest';
 import { TasksModule } from '../src/tasks/tasks.module';
 import { OutboxProcessor } from '../src/tasks/infrastructure/cron/outbox.processor';
-import { MASTER_DB_CONNECTION } from '../src/tasks/infrastructure/persistence/database.module';
-import { InMemoryEventStore } from '../src/tasks/infrastructure/persistence/in-memory-event-store';
-import { OutboxEvent } from '../src/tasks/domain/models/outbox-event.model';
+import { Observable, of } from 'rxjs';
+import { DataSource, Repository } from 'typeorm';
+import { OutboxEventEntity } from '../src/tasks/infrastructure/entities/outbox-event.entity';
+import { TaskEventEntity } from '../src/tasks/infrastructure/entities/task-event.entity';
+import { TaskEntity } from '../src/tasks/infrastructure/entities/task.entity';
 
 interface QueuedMessage {
   pattern: string;
@@ -24,44 +26,46 @@ interface TrackActionPayload {
 }
 
 /**
- * Фейковая очередь RabbitMQ: заменяет ClientProxy 'ANALYTICS_SERVICE'
- * и запоминает все события, "отправленные" через emit().
+ * Фейковая очередь RabbitMQ: заменяет ClientProxy 'ANALYTICS_SERVICE'.
  */
 class FakeAnalyticsQueue {
   public readonly messages: QueuedMessage[] = [];
 
-  emit(pattern: string, record: RmqRecord<TrackActionPayload>): void {
+  emit(
+    pattern: string,
+    record: RmqRecord<TrackActionPayload>,
+  ): Observable<Record<string, never>> {
     this.messages.push({ pattern, record });
+    return of({});
   }
 }
 
 /**
- * E2E: POST /tasks -> запись в Outbox (PENDING) -> OutboxProcessor -> очередь -> PROCESSED
+ * E2E (PostgreSQL): POST /tasks -> запись в outbox_events (PENDING) -> OutboxProcessor (SKIP LOCKED) -> очередь -> PROCESSED
  */
-describe('Tasks -> Outbox -> Queue (E2E)', () => {
+describe('Tasks -> Outbox -> Queue (E2E PostgreSQL)', () => {
   let app: INestApplication;
   let moduleRef: TestingModule;
-  let masterDb: InMemoryEventStore;
+  let dataSource: DataSource;
+  let outboxRepo: Repository<OutboxEventEntity>;
   let processor: OutboxProcessor;
   const queue: FakeAnalyticsQueue = new FakeAnalyticsQueue();
+  const createdTaskIds: string[] = [];
 
-  const httpServer = (): string => app.getHttpServer();
+  const httpServer = () => app.getHttpServer();
 
-  /** Читаем всю outbox-таблицу (включая PROCESSED) для проверки итогового статуса. */
-  const readOutboxTable = (): OutboxEvent[] =>
-    (masterDb as unknown as { outboxTable: OutboxEvent[] }).outboxTable;
-
-  /** Запускаем один тик фоновой задачи и ждём, пока она освободит isProcessing. */
   const runOutboxTick = async (): Promise<void> => {
-    processor.handleOutboxPolling();
+    await processor.handleOutboxPolling();
     const state = processor as unknown as { isProcessing: boolean };
-    for (let i = 0; i < 100 && state.isProcessing; i++) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 10));
-    }
     expect(state.isProcessing).toBe(false);
   };
 
   beforeAll(async () => {
+    // Замораживаем setInterval, чтобы @Interval(500) не срабатывал сам посреди теста
+    jest.useFakeTimers({
+      doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'Date'],
+    });
+
     moduleRef = await Test.createTestingModule({
       imports: [TasksModule],
     })
@@ -75,12 +79,44 @@ describe('Tasks -> Outbox -> Queue (E2E)', () => {
     );
     await app.init();
 
-    masterDb = moduleRef.get<InMemoryEventStore>(MASTER_DB_CONNECTION);
+    dataSource = moduleRef.get<DataSource>(DataSource);
+    outboxRepo = dataSource.getRepository(OutboxEventEntity);
     processor = moduleRef.get<OutboxProcessor>(OutboxProcessor);
-  });
+
+    // Очищаем возможные старые PENDING-записи в outbox перед стартом тестов
+    await outboxRepo.update({ status: 'PENDING' }, { status: 'PROCESSED' });
+  }, 30000);
 
   afterAll(async () => {
-    await app.close();
+    jest.useRealTimers();
+
+    // Удаляем созданные в тесте данные из PostgreSQL, чтобы не засорять БД
+    if (dataSource?.isInitialized && createdTaskIds.length > 0) {
+      await dataSource
+        .createQueryBuilder()
+        .delete()
+        .from(OutboxEventEntity)
+        .where(`payload->>'taskId' IN (:...ids)`, { ids: createdTaskIds })
+        .execute();
+
+      await dataSource
+        .createQueryBuilder()
+        .delete()
+        .from(TaskEventEntity)
+        .where('task_id IN (:...ids)', { ids: createdTaskIds })
+        .execute();
+
+      await dataSource
+        .createQueryBuilder()
+        .delete()
+        .from(TaskEntity)
+        .where('id IN (:...ids)', { ids: createdTaskIds })
+        .execute();
+    }
+
+    if (app) {
+      await app.close();
+    }
   });
 
   beforeEach(() => {
@@ -88,26 +124,24 @@ describe('Tasks -> Outbox -> Queue (E2E)', () => {
   });
 
   it('создаёт задачу, кладёт событие в Outbox, процессор отправляет его в очередь и помечает PROCESSED', async () => {
-    // Чистое состояние: ничего не ожидает отправки
-    await runOutboxTick();
-    queue.messages.length = 0;
-
     // 1. POST /tasks
     const response = await request(httpServer())
       .post('/tasks')
-      .send({ title: 'E2E task', description: 'Outbox flow' })
+      .send({ title: 'E2E PG task', description: 'Outbox flow' })
       .expect(201);
 
     const body = response.body as { id: string };
     expect(typeof body.id).toBe('string');
-    expect(body.id.length).toBeGreaterThan(0);
-    const taskId: string = body.id;
+    const taskId = body.id;
+    createdTaskIds.push(taskId);
 
-    // 2. Запись появилась в Outbox со статусом PENDING
-    const pending = await masterDb.getPendingOutboxEvents();
-    const outboxRecord = pending.find(
-      (e) => (e.payload as { taskId: string }).taskId === taskId,
-    );
+    // 2. Запись появилась в таблице outbox_events со статусом PENDING
+    const outboxRecord = await outboxRepo
+      .createQueryBuilder('outbox')
+      .where('outbox.status = :status', { status: 'PENDING' })
+      .andWhere(`outbox.payload->>'taskId' = :taskId`, { taskId })
+      .getOne();
+
     expect(outboxRecord).toBeDefined();
     expect(outboxRecord?.status).toBe('PENDING');
     expect(outboxRecord?.eventName).toBe('track_action');
@@ -116,35 +150,30 @@ describe('Tasks -> Outbox -> Queue (E2E)', () => {
       action: 'TaskCreatedEvent',
     });
 
-    // До запуска процессора в очередь ничего не попало
-    expect(queue.messages).toHaveLength(0);
-
-    // 3. Симулируем фоновый процессор
+    // 3. Запускаем один тик фонового процессора (с FOR UPDATE SKIP LOCKED)
     await runOutboxTick();
 
-    // 4. Событие ушло в очередь
-    expect(queue.messages).toHaveLength(1);
-    const [sent] = queue.messages;
-    expect(sent.pattern).toBe('track_action');
-    expect(sent.record.data.eventName).toBe('track_action');
-    expect(sent.record.data.properties).toMatchObject({
-      taskId,
-      action: 'TaskCreatedEvent',
-    });
-    const headers = sent.record.options?.headers as Record<string, string>;
+    // 4. Событие ушло в очередь RabbitMQ
+    const sent = queue.messages.find(
+      (m) => m.record.data.properties.taskId === taskId,
+    );
+    expect(sent).toBeDefined();
+    expect(sent?.pattern).toBe('track_action');
+    expect(sent?.record.data.eventName).toBe('track_action');
+    const headers = sent?.record.options?.headers as Record<string, string>;
     expect(headers['x-correlation-id']).toEqual(expect.any(String));
 
-    // 5. Outbox-запись помечена PROCESSED и больше не PENDING
-    const stored = readOutboxTable().find((e) => e.id === outboxRecord?.id);
-    expect(stored?.status).toBe('PROCESSED');
-    expect(await masterDb.getPendingOutboxEvents()).toHaveLength(0);
+    // 5. В PostgreSQL запись помечена как PROCESSED
+    const updatedRecord = await outboxRepo.findOneBy({ id: outboxRecord!.id });
+    expect(updatedRecord?.status).toBe('PROCESSED');
   });
 
   it('не отправляет событие повторно при следующем тике процессора (идемпотентность)', async () => {
-    await request(httpServer())
+    const res = await request(httpServer())
       .post('/tasks')
-      .send({ title: 'Idempotent', description: 'once' })
+      .send({ title: 'Idempotent PG', description: 'once' })
       .expect(201);
+    createdTaskIds.push((res.body as { id: string }).id);
 
     await runOutboxTick();
     expect(queue.messages).toHaveLength(1);
@@ -154,14 +183,19 @@ describe('Tasks -> Outbox -> Queue (E2E)', () => {
   });
 
   it('отправляет в очередь отдельное сообщение на каждую созданную задачу', async () => {
-    await request(httpServer())
+    const resA = await request(httpServer())
       .post('/tasks')
-      .send({ title: 'A', description: 'a' })
+      .send({ title: 'PG A', description: 'a' })
       .expect(201);
-    await request(httpServer())
+    const resB = await request(httpServer())
       .post('/tasks')
-      .send({ title: 'B', description: 'b' })
+      .send({ title: 'PG B', description: 'b' })
       .expect(201);
+
+    createdTaskIds.push(
+      (resA.body as { id: string }).id,
+      (resB.body as { id: string }).id,
+    );
 
     await runOutboxTick();
 

@@ -4,6 +4,7 @@ import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { TrackEventDto } from '@ai/shared';
 import { of } from 'rxjs';
+import { OutboxProcessor } from '../src/tasks/infrastructure/cron/outbox.processor';
 
 describe('Analytics Service Down - Correlation ID (Integration)', () => {
   let app: INestApplication;
@@ -13,13 +14,18 @@ describe('Analytics Service Down - Correlation ID (Integration)', () => {
   const mockAnalyticsClient = {
     emit: jest.fn().mockReturnValue(of({})),
     send: jest.fn().mockReturnValue(of({})),
+    connect: jest.fn().mockResolvedValue(undefined),
+    close: jest.fn().mockResolvedValue(undefined),
   };
 
-  // Mock для Redis
+  // Mock для Redis (включая quit/disconnect для корректного app.close())
   const mockRedis = {
     get: jest.fn().mockResolvedValue(null),
     set: jest.fn().mockResolvedValue('OK'),
+    del: jest.fn().mockResolvedValue(1),
     on: jest.fn(),
+    quit: jest.fn().mockResolvedValue('OK'),
+    disconnect: jest.fn(),
   };
 
   beforeAll(async () => {
@@ -30,6 +36,9 @@ describe('Analytics Service Down - Correlation ID (Integration)', () => {
       .useValue(mockAnalyticsClient)
       .overrideProvider('REDIS_CLIENT')
       .useValue(mockRedis)
+      // Отключаем фоновый @Interval(500) поллинг Outbox на время теста
+      .overrideProvider(OutboxProcessor)
+      .useValue({ handleOutboxPolling: jest.fn() })
       .compile();
 
     app = moduleRef.createNestApplication();
@@ -64,8 +73,8 @@ describe('Analytics Service Down - Correlation ID (Integration)', () => {
       .send(trackEventDto)
       .expect(201);
 
-    expect(response.headers['x-correlation-id']).toBeDefined();
     const correlationId = response.headers['x-correlation-id'];
+    expect(correlationId).toBeDefined();
     expect(correlationId.length).toBeGreaterThan(0);
   });
 
