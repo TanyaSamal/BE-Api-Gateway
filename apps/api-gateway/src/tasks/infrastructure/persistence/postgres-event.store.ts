@@ -56,4 +56,36 @@ export class PostgresEventStore implements ITaskEventStore {
       .orderBy('task.createdAt', 'DESC')
       .getMany();
   }
+
+  async findSimilarTasks(
+    embedding: number[],
+    limit = 5,
+    excludeTaskId?: string,
+  ): Promise<Array<TaskEntity & { similarity: number }>> {
+    const vectorLiteral = `[${embedding.join(',')}]`;
+
+    const qb = this.taskRepo
+      .createQueryBuilder('task')
+      .addSelect('task.embedding <=> CAST(:vector AS vector)', 'distance')
+      .where('task.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere('task.embedding IS NOT NULL')
+      .setParameter('vector', vectorLiteral)
+      .orderBy('distance', 'ASC')
+      .limit(limit);
+
+    if (excludeTaskId) {
+      qb.andWhere('task.id != :excludeTaskId', { excludeTaskId });
+    }
+
+    const { entities, raw } = await qb.getRawAndEntities();
+
+    return entities.map((entity, index) => {
+      const distance = Number(raw[index]?.distance ?? 1);
+      const similarity = Number((1 - distance).toFixed(4));
+      return {
+        ...entity,
+        similarity,
+      };
+    });
+  }
 }

@@ -17,6 +17,7 @@ import { TaskBreakdownService } from './ai/task-breakdown.service';
 import { TasksResolver } from './graphql/tasks.resolver';
 import { SearchTasksByMetadataHandler } from './application/queries/search-tasks-by-metadata.handler';
 import { TasksDataLoader } from './graphql/task.dataloader';
+import { AiService } from './ai/ai.service';
 
 const CommandHandlers = [
   CreateTaskHandler,
@@ -47,6 +48,7 @@ const QueryHandlers = [
     DeleteTaskGuard,
     TasksResolver,
     TasksDataLoader,
+    AiService,
   ],
 })
 export class TasksModule {}

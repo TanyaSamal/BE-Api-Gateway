@@ -3,14 +3,14 @@ import { GetTaskQuery } from './get-task.query';
 import { Inject } from '@nestjs/common';
 import { SLAVE_DB_CONNECTION } from '../../infrastructure/persistence/database.module';
 import { CorrelationContextService, AppLogger } from '@ai/shared';
-import { InMemoryEventStore } from '../../infrastructure/persistence/in-memory-event-store';
 import { Task } from '../../domain/models/task.model';
+import { PostgresEventStore } from '../../infrastructure/persistence/postgres-event.store';
 
 @QueryHandler(GetTaskQuery)
 export class GetTaskHandler implements IQueryHandler<GetTaskQuery> {
   constructor(
     @Inject(SLAVE_DB_CONNECTION)
-    private readonly slaveEventStore: InMemoryEventStore,
+    private readonly slaveEventStore: PostgresEventStore,
     private readonly contextService: CorrelationContextService,
     private readonly logger: AppLogger,
   ) {}

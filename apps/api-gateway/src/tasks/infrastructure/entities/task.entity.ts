@@ -43,6 +43,26 @@ export class TaskEntity {
   @VersionColumn({ default: 1 })
   version!: number;
 
+  @Column({
+    type: 'vector',
+    length: 1536,
+    nullable: true,
+    select: false, // Не тащим 1536 чисел в обычных списках задач, чтобы не раздувать трафик
+    transformer: {
+      to: (value?: number[] | null): string | null =>
+        Array.isArray(value) ? `[${value.join(',')}]` : null,
+      from: (value?: string | number[] | null): number[] | null => {
+        if (!value) return null;
+        if (Array.isArray(value)) return value;
+        return value
+          .replace(/^\[|\]$/g, '')
+          .split(',')
+          .map(Number);
+      },
+    },
+  })
+  embedding?: number[] | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 

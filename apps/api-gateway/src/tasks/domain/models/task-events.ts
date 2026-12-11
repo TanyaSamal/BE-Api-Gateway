@@ -13,6 +13,7 @@ export class TaskCreatedEvent implements IEvent {
     description: string;
     authorId: string;
     metadata: Record<string, unknown>;
+    embedding?: number[] | null;
   };
 
   constructor(
@@ -21,8 +22,9 @@ export class TaskCreatedEvent implements IEvent {
     description: string,
     authorId: string = 'user-1',
     metadata: Record<string, unknown> = {},
+    embedding: number[] = [],
   ) {
-    this.payload = { title, description, authorId, metadata };
+    this.payload = { title, description, authorId, metadata, embedding };
   }
 }
 

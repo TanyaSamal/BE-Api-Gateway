@@ -25,6 +25,9 @@ import { TaskCreatedWsPayload, TasksGateway } from './tasks.gateway';
 import { ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { DataSource } from 'typeorm';
 import { SearchTasksByMetadataQuery } from '../application/queries/search-task-by-metadata.query';
+import { TaskEntity } from '../infrastructure/entities/task.entity';
+import { AiService } from '../ai/ai.service';
+import { PostgresEventStore } from '../infrastructure/persistence/postgres-event.store';
 
 @ApiTags('Tasks (CQRS & Event Sourcing)')
 @ApiSecurity('x-user-id')
@@ -39,6 +42,8 @@ export class TaskController {
     private readonly taskBreakdownService: TaskBreakdownService,
     private readonly tasksGateway: TasksGateway,
     private readonly dataSource: DataSource,
+    private readonly aiService: AiService,
+    private readonly slaveEventStore: PostgresEventStore,
   ) {}
 
   // Удалить тестовые данные после нагрузочного тестирования из БД
@@ -93,6 +98,50 @@ export class TaskController {
     }
 
     return this.queryBus.execute(new SearchTasksByMetadataQuery(parsedFilter));
+  }
+
+  @Get('search/similar')
+  @SkipThrottle()
+  async findSimilarTasks(
+    @Query('query') query?: string,
+    @Query('taskId') taskId?: string,
+    @Query('limit') limit = '5',
+  ) {
+    let targetEmbedding: number[] | null = null;
+
+    if (taskId) {
+      // Поиск задач, похожих на уже существующую задачу по её ID
+      const existing = await this.dataSource
+        .getRepository(TaskEntity)
+        .createQueryBuilder('task')
+        .addSelect('task.embedding')
+        .where('task.id = :id', { id: taskId })
+        .getOne();
+
+      if (!existing?.embedding) {
+        throw new BadRequestException(
+          'У указанной задачи отсутствует векторный эмбеддинг',
+        );
+      }
+      targetEmbedding = existing.embedding;
+    } else if (query?.trim()) {
+      // Поиск по произвольной поисковой фразе
+      targetEmbedding = await this.aiService.generateEmbedding(query);
+    } else {
+      throw new BadRequestException(
+        'Передайте параметр query (текст) или taskId для поиска похожих задач',
+      );
+    }
+
+    if (!targetEmbedding) {
+      throw new BadRequestException('Не удалось сгенерировать эмбеддинг');
+    }
+
+    return this.slaveEventStore.findSimilarTasks(
+      targetEmbedding,
+      Number(limit) || 5,
+      taskId,
+    );
   }
 
   // 1. Создание задачи (добавляет TaskCreatedEvent)
