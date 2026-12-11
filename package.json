@@ -23,7 +23,6 @@
     "migration:create": "npm run typeorm -- migration:create",
     "migration:run": "npm run typeorm -- migration:run -d apps/api-gateway/src/tasks/infrastructure/persistence/data-source.ts",
     "migration:revert": "npm run typeorm -- migration:revert -d apps/api-gateway/src/tasks/infrastructure/persistence/data-source.ts"
- 
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.123",
@@ -54,6 +53,7 @@
     "amqplib": "^2.2.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
+    "dataloader": "^2.2.3",
     "graphql": "^17.1.0",
     "ioredis": "^6.0.0",
     "opossum": "^10.0.0",

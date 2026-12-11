@@ -59,11 +59,7 @@ export async function apiRequest<T>(
       // Если ответ не JSON, оставляем rawText
     }
 
-    throw new ApiHttpError(
-      response.status,
-      parsedMessage,
-      errorCode,
-    );
+    throw new ApiHttpError(response.status, parsedMessage, errorCode);
   }
 
   const data = await response.json();
