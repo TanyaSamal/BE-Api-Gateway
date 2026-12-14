@@ -10,6 +10,8 @@ async function bootstrap() {
   // 1. Создаем обычное NestJS приложение (оно будет слушать HTTP)
   const app = await NestFactory.create(AnalyticsServiceModule);
 
+  app.enableShutdownHooks();
+
   // 2. Подключаем к нему микросервис RabbitMQ (как гибридную часть)
   app.connectMicroservice<MicroserviceOptions>({
     transport: Transport.RMQ,

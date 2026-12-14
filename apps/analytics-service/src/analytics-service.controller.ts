@@ -27,10 +27,10 @@ export class AnalyticsServiceController {
   ) {}
 
   @MessagePattern(GET_ANALYTICS_DASHBOARD)
-  getDashboardData(
+  async getDashboardData(
     @Payload() data: GetAnalyticsDashboardDto,
-  ): IAnalyticsDashboardResponse {
-    return this.analyticsServiceService.getAnalyticsData(
+  ): Promise<IAnalyticsDashboardResponse> {
+    return await this.analyticsServiceService.getAnalyticsData(
       data.userId,
       data.period,
     );
