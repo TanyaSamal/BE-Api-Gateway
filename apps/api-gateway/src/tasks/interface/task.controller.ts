@@ -23,11 +23,11 @@ import { DeleteTaskCommand } from '../application/commands/delete-task.command';
 import { TaskBreakdownService } from '../ai/task-breakdown.service';
 import { TaskCreatedWsPayload, TasksGateway } from './tasks.gateway';
 import { ApiSecurity, ApiTags } from '@nestjs/swagger';
-import { DataSource } from 'typeorm';
 import { SearchTasksByMetadataQuery } from '../application/queries/search-task-by-metadata.query';
 import { TaskEntity } from '../infrastructure/entities/task.entity';
 import { AiService } from '../ai/ai.service';
 import { PostgresEventStore } from '../infrastructure/persistence/postgres-event.store';
+import { ShardRouterService } from '../infrastructure/persistence/shard-router.service';
 
 @ApiTags('Tasks (CQRS & Event Sourcing)')
 @ApiSecurity('x-user-id')
@@ -41,9 +41,9 @@ export class TaskController {
     private readonly queryBus: QueryBus,
     private readonly taskBreakdownService: TaskBreakdownService,
     private readonly tasksGateway: TasksGateway,
-    private readonly dataSource: DataSource,
     private readonly aiService: AiService,
     private readonly slaveEventStore: PostgresEventStore,
+    private readonly shardRouter: ShardRouterService,
   ) {}
 
   // Удалить тестовые данные после нагрузочного тестирования из БД
@@ -54,32 +54,39 @@ export class TaskController {
       throw new ForbiddenException('Admin role required for cleanup');
     }
 
-    return this.dataSource.transaction(async (manager) => {
-      const testTasks: Array<{ id: string }> = await manager.query(
-        `SELECT id FROM tasks WHERE title LIKE $1`,
-        ['Load Test Task VU-%'],
-      );
+    const shards = this.shardRouter.getAllDataSources();
+    const perShard = await Promise.all(
+      shards.map(({ dataSource }) =>
+        dataSource.transaction(async (manager) => {
+          const testTasks: Array<{ id: string }> = await manager.query(
+            `SELECT id FROM tasks WHERE title LIKE $1`,
+            ['Load Test Task VU-%'],
+          );
 
-      if (testTasks.length === 0) {
-        return { deletedTasks: 0 };
-      }
+          if (testTasks.length === 0) {
+            return 0;
+          }
 
-      const ids = testTasks.map((t) => t.id);
+          const ids = testTasks.map((t) => t.id);
 
-      await manager.query(
-        `DELETE FROM outbox_events WHERE payload->>'taskId' = ANY($1::text[])`,
-        [ids],
-      );
-      await manager.query(
-        `DELETE FROM task_events WHERE task_id = ANY($1::uuid[])`,
-        [ids],
-      );
-      await manager.query(`DELETE FROM tasks WHERE id = ANY($1::uuid[])`, [
-        ids,
-      ]);
+          await manager.query(
+            `DELETE FROM outbox_events WHERE payload->>'taskId' = ANY($1::text[])`,
+            [ids],
+          );
+          await manager.query(
+            `DELETE FROM task_events WHERE task_id = ANY($1::uuid[])`,
+            [ids],
+          );
+          await manager.query(`DELETE FROM tasks WHERE id = ANY($1::uuid[])`, [
+            ids,
+          ]);
 
-      return { deletedTasks: ids.length };
-    });
+          return ids.length;
+        }),
+      ),
+    );
+
+    return { deletedTasks: perShard.reduce((sum, count) => sum + count, 0) };
   }
 
   @Get('search/metadata')
@@ -110,8 +117,16 @@ export class TaskController {
     let targetEmbedding: number[] | null = null;
 
     if (taskId) {
+      // Находим шард, на котором лежит задача
+      const target = await this.shardRouter.findDataSourceByTaskId(taskId);
+      if (!target) {
+        throw new BadRequestException(
+          `Задача #${taskId} не найдена ни на одном шарде`,
+        );
+      }
+
       // Поиск задач, похожих на уже существующую задачу по её ID
-      const existing = await this.dataSource
+      const existing = await target.dataSource
         .getRepository(TaskEntity)
         .createQueryBuilder('task')
         .addSelect('task.embedding')

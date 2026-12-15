@@ -60,6 +60,7 @@ services:
       COLLECTOR_OTLP_ENABLED: "true"
     restart: always
 
+  # Существующий Postgres (Shard 0 — порт 5432)
   postgres:
     image: pgvector/pgvector:pg16
     container_name: task-platform-postgres
@@ -85,6 +86,19 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  # Новый независимый контейнер (Shard 1 — порт 5433)
+  postgres-shard-2:
+    image: pgvector/pgvector:pg16
+    container_name: task-platform-postgres-shard-2
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB_SHARD:-task_platform_shard_2}
+    volumes:
+      - postgres_shard_2_data:/var/lib/postgresql/data
 
   pgbouncer:
     image: edoburu/pgbouncer:latest
@@ -192,3 +206,4 @@ services:
 volumes:
   rabbitmq_data:
   postgres_data:
+  postgres_shard_2_data:

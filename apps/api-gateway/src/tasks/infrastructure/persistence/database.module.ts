@@ -6,6 +6,7 @@ import { OutboxEventEntity } from '../entities/outbox-event.entity';
 import { TaskEventEntity } from '../entities/task-event.entity';
 import { TaskEntity } from '../entities/task.entity';
 import { PostgresEventStore } from './postgres-event.store';
+import { ShardRouterService } from './shard-router.service';
 
 // Токены для внедрения зависимостей
 export const MASTER_DB_CONNECTION = 'MASTER_DB_CONNECTION';
@@ -49,6 +50,7 @@ export const SLAVE_DB_CONNECTION = 'SLAVE_DB_CONNECTION';
       provide: 'EVENT_STORE',
       useExisting: TransactionalStore,
     },
+    ShardRouterService,
   ],
   exports: [
     TypeOrmModule,
@@ -57,6 +59,7 @@ export const SLAVE_DB_CONNECTION = 'SLAVE_DB_CONNECTION';
     MASTER_DB_CONNECTION,
     SLAVE_DB_CONNECTION,
     'EVENT_STORE',
+    ShardRouterService,
   ],
 })
 export class DatabaseModule {}

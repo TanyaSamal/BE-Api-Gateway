@@ -12,27 +12,21 @@ import { ITaskEventStore } from '../../domain/repositories/task-event-store.inte
 import { TaskEventEntity } from '../entities/task-event.entity';
 import { OutboxEventEntity } from '../entities/outbox-event.entity';
 import { TaskEntity } from '../entities/task.entity';
+import { ShardId, ShardRouterService } from './shard-router.service';
 
 @Injectable()
 export class TransactionalStore implements ITaskEventStore {
   constructor(
-    private readonly dataSource: DataSource,
-    @InjectRepository(TaskEventEntity)
-    private readonly eventRepo: Repository<TaskEventEntity>,
     @InjectRepository(OutboxEventEntity)
     private readonly outboxRepo: Repository<OutboxEventEntity>,
     private readonly logger: AppLogger,
+    private readonly shardRouter: ShardRouterService,
   ) {}
 
   async saveEventAndOutbox(
     event: IEvent,
     expectedVersion?: number,
   ): Promise<void> {
-    this.logger.log(
-      `[Transactional Outbox] Старт ACID-транзакции PostgreSQL для события ${event.eventName}`,
-      'TransactionalStore',
-    );
-
     const tracer = trace.getTracer('transactional-outbox');
     return tracer.startActiveSpan(
       `Outbox.Save:${event.eventName}`,
@@ -44,8 +38,31 @@ export class TransactionalStore implements ITaskEventStore {
             span.setAttribute('task.expected_version', expectedVersion);
           }
 
-          // Настоящая ACID-транзакция в PostgreSQL
-          await this.dataSource.transaction(async (manager) => {
+          // 1. Определяем целевой шард для транзакции
+          let target: { shardId: ShardId; dataSource: DataSource };
+
+          if (event.eventName === 'TaskCreatedEvent') {
+            const payload = (event.payload as { authorId?: string }) || {};
+            const authorId = payload.authorId || 'user-1';
+            target = this.shardRouter.getDataSource(authorId);
+          } else {
+            const found = await this.shardRouter.findDataSourceByTaskId(
+              event.taskId,
+            );
+            if (!found) {
+              throw new NotFoundException(`Задача #${event.taskId} не найдена`);
+            }
+            target = found;
+          }
+
+          span.setAttribute('db.shard', target.shardId);
+          this.logger.log(
+            `[Transactional Outbox | ${target.shardId}] Старт ACID-транзакции для ${event.eventName}`,
+            'TransactionalStore',
+          );
+
+          // 2. Настоящая ACID-транзакция в выбранном шарде PostgreSQL
+          await target.dataSource.transaction(async (manager) => {
             // 1. Append-only запись в таблицу task_events
             const eventEntity = manager.create(TaskEventEntity, {
               taskId: event.taskId,
@@ -55,7 +72,7 @@ export class TransactionalStore implements ITaskEventStore {
             });
             await manager.save(eventEntity);
 
-            // 2. Обновление проекции (Read Model) в таблице tasks
+            // Обновление проекции (Read Model) в таблице tasks
             if (event.eventName === 'TaskCreatedEvent') {
               const payload = event.payload as {
                 title?: string;
@@ -114,13 +131,14 @@ export class TransactionalStore implements ITaskEventStore {
               await manager.save(TaskEntity, taskEntity);
             }
 
-            // 3. Запись исходящего события в таблицу outbox_events
+            // 3. Запись исходящего события в таблицу outbox_events на том же шарде
             const outboxEntity = manager.create(OutboxEventEntity, {
               eventName: 'track_action',
               payload: {
                 userId: 'system',
                 action: event.eventName,
                 taskId: event.taskId,
+                shardId: target.shardId,
                 event: event.payload,
               },
               status: 'PENDING',
@@ -129,7 +147,7 @@ export class TransactionalStore implements ITaskEventStore {
           });
 
           this.logger.log(
-            `[Transactional Outbox] Событие, проекция и Outbox для задачи #${event.taskId} зафиксированы в БД!`,
+            `[Transactional Outbox | ${target.shardId}] Событие, проекция и Outbox для задачи #${event.taskId} зафиксированы в БД!`,
             'TransactionalStore',
           );
         } catch (error) {
@@ -159,7 +177,12 @@ export class TransactionalStore implements ITaskEventStore {
   }
 
   async getEventsByTaskId(taskId: string): Promise<IEvent[]> {
-    const rows = await this.eventRepo.find({
+    const target = await this.shardRouter.findDataSourceByTaskId(taskId);
+    if (!target) {
+      return [];
+    }
+
+    const rows = await target.dataSource.getRepository(TaskEventEntity).find({
       where: { taskId },
       order: { createdAt: 'ASC' },
     });
@@ -189,39 +212,42 @@ export class TransactionalStore implements ITaskEventStore {
   }
 
   /**
-   * Конкурентная выборка PENDING событий с блокировкой FOR UPDATE SKIP LOCKED.
-   * Выборка, выполнение колбэка отправки и обновление статуса в PROCESSED идут в одной транзакции.
+   * Обрабатывает PENDING события Outbox на ВСЕХ шардах (Scatter-Gather для воркера)
    */
   async processPendingOutboxBatch(
     batchSize: number,
     processor: (events: OutboxEventEntity[]) => Promise<string[]>,
   ): Promise<void> {
-    await this.dataSource.transaction(async (manager) => {
-      const pendingEvents = await manager
-        .createQueryBuilder(OutboxEventEntity, 'outbox')
-        .setLock('pessimistic_write')
-        .setOnLocked('skip_locked')
-        .where('outbox.status = :status', { status: 'PENDING' })
-        .orderBy('outbox.createdAt', 'ASC')
-        .take(batchSize)
-        .getMany();
+    const shards = this.shardRouter.getAllDataSources();
 
-      if (pendingEvents.length === 0) {
-        return;
-      }
+    await Promise.all(
+      shards.map(async ({ dataSource }) => {
+        await dataSource.transaction(async (manager) => {
+          const pendingEvents = await manager
+            .createQueryBuilder(OutboxEventEntity, 'outbox')
+            .setLock('pessimistic_write')
+            .setOnLocked('skip_locked')
+            .where('outbox.status = :status', { status: 'PENDING' })
+            .orderBy('outbox.createdAt', 'ASC')
+            .take(batchSize)
+            .getMany();
 
-      // Выполняем отправку в RabbitMQ и WebSocket, пока строки заблокированы в БД
-      const processedIds = await processor(pendingEvents);
+          if (pendingEvents.length === 0) {
+            return;
+          }
 
-      // Массово обновляем статус для успешно отправленных событий
-      if (processedIds.length > 0) {
-        await manager
-          .createQueryBuilder()
-          .update(OutboxEventEntity)
-          .set({ status: 'PROCESSED' })
-          .whereInIds(processedIds)
-          .execute();
-      }
-    });
+          const processedIds = await processor(pendingEvents);
+
+          if (processedIds.length > 0) {
+            await manager
+              .createQueryBuilder()
+              .update(OutboxEventEntity)
+              .set({ status: 'PROCESSED' })
+              .whereInIds(processedIds)
+              .execute();
+          }
+        });
+      }),
+    );
   }
 }
