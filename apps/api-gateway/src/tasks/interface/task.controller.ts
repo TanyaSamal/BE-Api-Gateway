@@ -28,6 +28,7 @@ import { TaskEntity } from '../infrastructure/entities/task.entity';
 import { AiService } from '../ai/ai.service';
 import { PostgresEventStore } from '../infrastructure/persistence/postgres-event.store';
 import { ShardRouterService } from '../infrastructure/persistence/shard-router.service';
+import { TasksStatsService } from '../infrastructure/persistence/tasks-stats.service';
 
 @ApiTags('Tasks (CQRS & Event Sourcing)')
 @ApiSecurity('x-user-id')
@@ -44,6 +45,7 @@ export class TaskController {
     private readonly aiService: AiService,
     private readonly slaveEventStore: PostgresEventStore,
     private readonly shardRouter: ShardRouterService,
+    private readonly tasksStatsService: TasksStatsService,
   ) {}
 
   // Удалить тестовые данные после нагрузочного тестирования из БД
@@ -157,6 +159,18 @@ export class TaskController {
       Number(limit) || 5,
       taskId,
     );
+  }
+
+  @Get('stats/users')
+  @SkipThrottle()
+  async getUserTasksStats(
+    @Query('authorId') authorId?: string,
+    @Query('forceRefresh') forceRefresh?: string,
+  ) {
+    if (forceRefresh === 'true') {
+      await this.tasksStatsService.refreshMaterializedView();
+    }
+    return this.tasksStatsService.getStats(authorId);
   }
 
   // 1. Создание задачи (добавляет TaskCreatedEvent)

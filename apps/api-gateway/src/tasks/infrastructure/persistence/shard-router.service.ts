@@ -36,12 +36,14 @@ export class ShardRouterService implements OnModuleInit, OnModuleDestroy {
       password: process.env.POSTGRES_PASSWORD_SHARD || 'postgres',
       database: process.env.POSTGRES_DB_SHARD || 'task_platform_shard_2',
       entities,
+      migrations: [__dirname + '/migrations/*{.ts,.js}'],
       synchronize: true,
     });
 
     await shard1.initialize();
     await shard1.query('CREATE EXTENSION IF NOT EXISTS vector;');
     await shard1.synchronize();
+    await shard1.runMigrations();
 
     this.shards.set('shard_1', shard1);
 

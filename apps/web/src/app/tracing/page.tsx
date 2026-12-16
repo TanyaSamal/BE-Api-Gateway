@@ -1,5 +1,6 @@
 'use client';
 
+import { UserStatsWidget } from '@/components/UserStatsWidget';
 import { useTrace } from '@/context/TraceContext';
 
 export default function TracingPage() {
@@ -49,6 +50,8 @@ export default function TracingPage() {
           </tbody>
         </table>
       </div>
+
+      <UserStatsWidget/>
     </div>
   );
 }
